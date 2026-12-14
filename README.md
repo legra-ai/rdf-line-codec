@@ -11,9 +11,11 @@ or pulls the next triple or quad asynchronously. It returns
 version, and a triple-term nesting limit. N-Quads preserves blank-node graph
 names. A stream error terminates that reader.
 
-The reader currently covers the record grammar exercised by the focused tests.
-Document-level version directives, official suite qualification, and writers
-remain upcoming implementation slices.
+`LineWriter` stages one bounded record at a time and flushes it through
+Tokio. A cancelled flush can be resumed on the same writer. Blank-node labels
+are generated from scoped identities without a dataset-sized map. The focused
+tests cover both reader and writer behavior. Document-level version directives
+and official suite qualification remain in progress.
 
 ## Standards and conformance targets
 

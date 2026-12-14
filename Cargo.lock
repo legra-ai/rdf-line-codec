@@ -190,6 +190,7 @@ dependencies = [
  "iri-rfc3987",
  "rdf-structural-model",
  "rdf-winnow",
+ "thiserror",
  "tokio",
 ]
 

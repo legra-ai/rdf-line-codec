@@ -14,6 +14,14 @@ pub enum RdfVersion {
     V12,
 }
 
+/// RDF version labels defined by RDF 1.2 Concepts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum VersionAnnouncement {
+    V11,
+    V12Basic,
+    V12,
+}
+
 /// A record framing, syntax, or configuration failure.
 #[derive(Debug)]
 pub enum LineError {
@@ -21,6 +29,7 @@ pub enum LineError {
     Syntax,
     NestingLimit { limit: usize },
     InvalidNestingLimit,
+    UnsupportedVersion(String),
 }
 
 impl std::fmt::Display for LineError {
@@ -28,6 +37,7 @@ impl std::fmt::Display for LineError {
         match self {
             Self::Record(error) => error.fmt(f),
             Self::Syntax => f.write_str("invalid RDF line record"),
+            Self::UnsupportedVersion(version) => write!(f, "unsupported RDF version {version:?}"),
             Self::NestingLimit { limit } => write!(f, "triple term nesting exceeds {limit}"),
             Self::InvalidNestingLimit => {
                 f.write_str("triple term nesting limit must be at most 32")
@@ -68,7 +78,7 @@ impl LineSyntax {
     /// Parse a single physical record without its line terminator.
     pub fn parse_ntriple(&self, record: &[u8]) -> Result<Option<Triple>, LineError> {
         let mut input = record_input(record)?;
-        if ignored(&input) {
+        if ignored(&input) || self.version_announcement(&mut input)?.is_some() {
             return Ok(None);
         }
         let triple = self.triple(&mut input, self.depth)?;
@@ -79,7 +89,7 @@ impl LineSyntax {
     /// Parse a single physical record, retaining its graph name.
     pub fn parse_nquad(&self, record: &[u8]) -> Result<Option<Quad>, LineError> {
         let mut input = record_input(record)?;
-        if ignored(&input) {
+        if ignored(&input) || self.version_announcement(&mut input)?.is_some() {
             return Ok(None);
         }
         let triple = self.triple(&mut input, self.depth)?;
@@ -90,6 +100,41 @@ impl LineSyntax {
         };
         finish(&mut input)?;
         Ok(Some(Quad::new(triple, graph)))
+    }
+
+    /// Recognize a case-sensitive RDF 1.2 VERSION announcement. This
+    /// reports the document hint without changing the configured grammar.
+    pub fn parse_version_announcement(
+        &self,
+        record: &[u8],
+    ) -> Result<Option<VersionAnnouncement>, LineError> {
+        self.version_announcement(&mut record_input(record)?)
+    }
+
+    fn version_announcement(
+        &self,
+        input: &mut Input<'_>,
+    ) -> Result<Option<VersionAnnouncement>, LineError> {
+        if !input.starts_with(b"VERSION") {
+            return Ok(None);
+        }
+        if self.version != RdfVersion::V12 {
+            return Err(LineError::Syntax);
+        }
+        take_prefix(input, b"VERSION")?;
+        space(input);
+        let spelling = string_literal_quote(input).map_err(|_| LineError::Syntax)?;
+        space(input);
+        if !ignored(input) {
+            return Err(LineError::Syntax);
+        }
+        let spelling = decode(spelling, true)?;
+        match spelling.as_str() {
+            "1.1" => Ok(Some(VersionAnnouncement::V11)),
+            "1.2-basic" => Ok(Some(VersionAnnouncement::V12Basic)),
+            "1.2" => Ok(Some(VersionAnnouncement::V12)),
+            _ => Err(LineError::UnsupportedVersion(spelling)),
+        }
     }
 
     pub async fn next_ntriple<R: AsyncRead + Unpin>(

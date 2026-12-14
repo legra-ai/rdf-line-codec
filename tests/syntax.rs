@@ -1,7 +1,7 @@
 use std::num::NonZeroUsize;
 
 use iri_rfc3987::Iri;
-use rdf_line_codec::{LineError, LineSyntax, RdfVersion, RecordReader};
+use rdf_line_codec::{LineError, LineSyntax, RdfVersion, RecordReader, VersionAnnouncement};
 use rdf_structural_model::{GraphName, Term};
 
 fn syntax(version: RdfVersion) -> LineSyntax {
@@ -74,4 +74,40 @@ async fn streams_one_shared_triple_over_comments() {
     let mut reader = RecordReader::new(data.as_slice(), NonZeroUsize::new(64).unwrap());
     assert!(syntax.next_ntriple(&mut reader).await.unwrap().is_some());
     assert!(syntax.next_ntriple(&mut reader).await.unwrap().is_none());
+}
+
+#[tokio::test]
+async fn version_announcement_is_a_hint_in_rdf12_streams() {
+    let first = b"VERSION \"1.2\" # advertised\n<urn:s> <urn:p> <urn:o> .";
+    let mut reader = RecordReader::new(first.as_slice(), NonZeroUsize::new(128).unwrap());
+    let rdf12 = syntax(RdfVersion::V12);
+    assert_eq!(
+        rdf12
+            .parse_version_announcement(b"VERSION \"1.1\"")
+            .unwrap(),
+        Some(VersionAnnouncement::V11)
+    );
+    assert_eq!(
+        rdf12
+            .parse_version_announcement(b"VERSION \"1.2-basic\"")
+            .unwrap(),
+        Some(VersionAnnouncement::V12Basic)
+    );
+    assert!(rdf12.next_ntriple(&mut reader).await.unwrap().is_some());
+    assert!(rdf12.next_ntriple(&mut reader).await.unwrap().is_none());
+    assert!(
+        syntax(RdfVersion::V11)
+            .parse_version_announcement(b"VERSION \"1.2\"")
+            .is_err()
+    );
+    assert!(
+        rdf12
+            .parse_version_announcement(b"VERSION \"2.0\"")
+            .is_err()
+    );
+    assert!(
+        rdf12
+            .parse_version_announcement(b"VERSION \"1.2\" .")
+            .is_err()
+    );
 }

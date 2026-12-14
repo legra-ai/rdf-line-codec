@@ -14,6 +14,14 @@ pub enum RdfVersion {
     V12,
 }
 
+/// RDF version labels defined by RDF 1.2 Concepts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum VersionAnnouncement {
+    V11,
+    V12Basic,
+    V12,
+}
+
 /// A record framing, syntax, or configuration failure.
 #[derive(Debug)]
 pub enum LineError {
@@ -99,11 +107,14 @@ impl LineSyntax {
     pub fn parse_version_announcement(
         &self,
         record: &[u8],
-    ) -> Result<Option<RdfVersion>, LineError> {
+    ) -> Result<Option<VersionAnnouncement>, LineError> {
         self.version_announcement(&mut record_input(record)?)
     }
 
-    fn version_announcement(&self, input: &mut Input<'_>) -> Result<Option<RdfVersion>, LineError> {
+    fn version_announcement(
+        &self,
+        input: &mut Input<'_>,
+    ) -> Result<Option<VersionAnnouncement>, LineError> {
         if !input.starts_with(b"VERSION") {
             return Ok(None);
         }
@@ -119,8 +130,9 @@ impl LineSyntax {
         }
         let spelling = decode(spelling, true)?;
         match spelling.as_str() {
-            "1.1" => Ok(Some(RdfVersion::V11)),
-            "1.2" => Ok(Some(RdfVersion::V12)),
+            "1.1" => Ok(Some(VersionAnnouncement::V11)),
+            "1.2-basic" => Ok(Some(VersionAnnouncement::V12Basic)),
+            "1.2" => Ok(Some(VersionAnnouncement::V12)),
             _ => Err(LineError::UnsupportedVersion(spelling)),
         }
     }

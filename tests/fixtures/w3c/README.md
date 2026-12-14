@@ -1,0 +1,17 @@
+# W3C line syntax fixtures
+
+The manifests and their referenced syntax fixtures are from
+[W3C RDF Tests at a5296579b3d5](https://github.com/w3c/rdf-tests/tree/a5296579b3d5f1d88d58a63133abe2f8032cb5e1).
+The upstream license and fixture notices are retained.
+
+| Partition | Upstream manifest directory | Cases |
+| --- | --- | ---: |
+| rdf11-triples | rdf/rdf11/rdf-n-triples | 70 |
+| rdf11-quads | rdf/rdf11/rdf-n-quads | 87 |
+| rdf12-triples | rdf/rdf12/rdf-n-triples/syntax | 29 |
+| rdf12-quads | rdf/rdf12/rdf-n-quads/syntax | 27 |
+
+Each cases.tsv projects the manifest entry list to the declared syntax
+expectation and action filename in order. The runner requires every fixture
+and checks the count per partition. Negative cases must return a syntax error.
+Canonical serialization manifests are separate from these syntax suites.

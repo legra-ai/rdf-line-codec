@@ -4,6 +4,7 @@ use rdf_structural_model::{
 };
 use rdf_winnow::{Input, LangDirection, blank_node_label, iri_ref, lang_tag, string_literal_quote};
 use tokio::io::AsyncRead;
+use winnow::stream::StreamIsPartial;
 
 use crate::{RecordError, RecordReader};
 
@@ -234,9 +235,15 @@ fn record_input(record: &[u8]) -> Result<Input<'_>, LineError> {
     if record.contains(&b'\n') || record.contains(&b'\r') {
         return Err(LineError::Syntax);
     }
-    let mut input = Input::new(record);
+    let mut input = complete(record);
     space(&mut input);
     Ok(input)
+}
+
+fn complete(bytes: &[u8]) -> Input<'_> {
+    let mut input = Input::new(bytes);
+    let _ = input.complete();
+    input
 }
 
 fn ignored(input: &Input<'_>) -> bool {
@@ -249,12 +256,12 @@ fn space(input: &mut Input<'_>) {
         .iter()
         .take_while(|&&b| matches!(b, b' ' | b'\t'))
         .count();
-    *input = Input::new(&bytes[count..]);
+    *input = complete(&bytes[count..]);
 }
 
 fn take_prefix(input: &mut Input<'_>, prefix: &[u8]) -> Result<(), LineError> {
     let bytes: &[u8] = input;
-    *input = Input::new(bytes.strip_prefix(prefix).ok_or(LineError::Syntax)?);
+    *input = complete(bytes.strip_prefix(prefix).ok_or(LineError::Syntax)?);
     Ok(())
 }
 

@@ -75,3 +75,33 @@ async fn streams_one_shared_triple_over_comments() {
     assert!(syntax.next_ntriple(&mut reader).await.unwrap().is_some());
     assert!(syntax.next_ntriple(&mut reader).await.unwrap().is_none());
 }
+
+#[tokio::test]
+async fn version_announcement_is_a_hint_in_rdf12_streams() {
+    let first = b"VERSION \"1.2\" # advertised\n<urn:s> <urn:p> <urn:o> .";
+    let mut reader = RecordReader::new(first.as_slice(), NonZeroUsize::new(128).unwrap());
+    let rdf12 = syntax(RdfVersion::V12);
+    assert_eq!(
+        rdf12
+            .parse_version_announcement(b"VERSION \"1.1\"")
+            .unwrap(),
+        Some(RdfVersion::V11)
+    );
+    assert!(rdf12.next_ntriple(&mut reader).await.unwrap().is_some());
+    assert!(rdf12.next_ntriple(&mut reader).await.unwrap().is_none());
+    assert!(
+        syntax(RdfVersion::V11)
+            .parse_version_announcement(b"VERSION \"1.2\"")
+            .is_err()
+    );
+    assert!(
+        rdf12
+            .parse_version_announcement(b"VERSION \"2.0\"")
+            .is_err()
+    );
+    assert!(
+        rdf12
+            .parse_version_announcement(b"VERSION \"1.2\" .")
+            .is_err()
+    );
+}

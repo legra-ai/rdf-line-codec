@@ -2,7 +2,11 @@
 
 Planned Rust reader and writer for N-Triples and N-Quads.
 
-Development is at the repository setup stage. The goal is a reusable codec with explicit resource limits and documented streaming behavior.
+The first implementation slice provides `RecordReader`, a Tokio pull reader
+shared by both formats. It accepts CR, LF, and CRLF, borrows each completed
+record, and enforces a caller-supplied byte limit plus 8 KiB of read-ahead.
+Dropping a pending read preserves the partial record. RDF term parsing and
+writing are upcoming implementation slices.
 
 ## Standards and conformance targets
 

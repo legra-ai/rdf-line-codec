@@ -5,8 +5,15 @@ Planned Rust reader and writer for N-Triples and N-Quads.
 The first implementation slice provides `RecordReader`, a Tokio pull reader
 shared by both formats. It accepts CR, LF, and CRLF, borrows each completed
 record, and enforces a caller-supplied byte limit plus 8 KiB of read-ahead.
-Dropping a pending read preserves the partial record. RDF term parsing and
-writing are upcoming implementation slices.
+Dropping a pending read preserves the partial record. `LineSyntax` parses individual records
+or pulls the next triple or quad asynchronously. It returns
+`rdf-structural-model` values and takes a document blank-node scope, a grammar
+version, and a triple-term nesting limit. N-Quads preserves blank-node graph
+names. A stream error terminates that reader.
+
+The reader currently covers the record grammar exercised by the focused tests.
+Document-level version directives, official suite qualification, and writers
+remain upcoming implementation slices.
 
 ## Standards and conformance targets
 

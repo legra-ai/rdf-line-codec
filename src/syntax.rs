@@ -1,0 +1,267 @@
+use iri_rfc3987::Iri;
+use rdf_structural_model::{
+    BaseDirection, BlankNodeId, GraphName, LanguageTag, Literal, Quad, Subject, Term, Triple,
+};
+use rdf_winnow::{Input, LangDirection, blank_node_label, iri_ref, lang_tag, string_literal_quote};
+use tokio::io::AsyncRead;
+
+use crate::{RecordError, RecordReader};
+
+/// Select the RDF grammar accepted by the reader.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RdfVersion {
+    V11,
+    V12,
+}
+
+/// A record framing, syntax, or configuration failure.
+#[derive(Debug)]
+pub enum LineError {
+    Record(RecordError),
+    Syntax,
+    NestingLimit { limit: usize },
+    InvalidNestingLimit,
+}
+
+impl std::fmt::Display for LineError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Record(error) => error.fmt(f),
+            Self::Syntax => f.write_str("invalid RDF line record"),
+            Self::NestingLimit { limit } => write!(f, "triple term nesting exceeds {limit}"),
+            Self::InvalidNestingLimit => {
+                f.write_str("triple term nesting limit must be at most 32")
+            }
+        }
+    }
+}
+
+impl std::error::Error for LineError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Record(error) => Some(error),
+            _ => None,
+        }
+    }
+}
+
+/// Parser configuration for one RDF document. Give independent documents
+/// distinct blank-node scopes. A depth of zero disallows triple terms.
+pub struct LineSyntax {
+    scope: Iri<String>,
+    version: RdfVersion,
+    depth: usize,
+}
+
+impl LineSyntax {
+    pub fn new(scope: Iri<String>, version: RdfVersion, depth: usize) -> Result<Self, LineError> {
+        if depth > 32 {
+            return Err(LineError::InvalidNestingLimit);
+        }
+        Ok(Self {
+            scope,
+            version,
+            depth,
+        })
+    }
+
+    /// Parse a single physical record without its line terminator.
+    pub fn parse_ntriple(&self, record: &[u8]) -> Result<Option<Triple>, LineError> {
+        let mut input = record_input(record)?;
+        if ignored(&input) {
+            return Ok(None);
+        }
+        let triple = self.triple(&mut input, self.depth)?;
+        finish(&mut input)?;
+        Ok(Some(triple))
+    }
+
+    /// Parse a single physical record, retaining its graph name.
+    pub fn parse_nquad(&self, record: &[u8]) -> Result<Option<Quad>, LineError> {
+        let mut input = record_input(record)?;
+        if ignored(&input) {
+            return Ok(None);
+        }
+        let triple = self.triple(&mut input, self.depth)?;
+        let graph = match input.first() {
+            Some(b'.') => GraphName::Default,
+            Some(b'_') => GraphName::BlankNode(self.blank(&mut input)?),
+            _ => GraphName::Iri(iri(&mut input)?),
+        };
+        finish(&mut input)?;
+        Ok(Some(Quad::new(triple, graph)))
+    }
+
+    pub async fn next_ntriple<R: AsyncRead + Unpin>(
+        &self,
+        reader: &mut RecordReader<R>,
+    ) -> Result<Option<Triple>, LineError> {
+        next_value(reader, |record| self.parse_ntriple(record)).await
+    }
+
+    pub async fn next_nquad<R: AsyncRead + Unpin>(
+        &self,
+        reader: &mut RecordReader<R>,
+    ) -> Result<Option<Quad>, LineError> {
+        next_value(reader, |record| self.parse_nquad(record)).await
+    }
+
+    fn triple(&self, input: &mut Input<'_>, depth: usize) -> Result<Triple, LineError> {
+        let subject = if input.first() == Some(&b'_') {
+            Subject::BlankNode(self.blank(input)?)
+        } else {
+            Subject::Iri(iri(input)?)
+        };
+        space(input);
+        let predicate = iri(input)?;
+        space(input);
+        let object = match input.first() {
+            Some(b'_') => Term::BlankNode(self.blank(input)?),
+            Some(b'"') => Term::Literal(self.literal(input)?),
+            Some(b'<') if input.starts_with(b"<<(") && self.version == RdfVersion::V12 => {
+                let remaining = depth
+                    .checked_sub(1)
+                    .ok_or(LineError::NestingLimit { limit: self.depth })?;
+                take_prefix(input, b"<<(")?;
+                space(input);
+                let triple = self.triple(input, remaining)?;
+                take_prefix(input, b")>>")?;
+                Term::triple(triple)
+            }
+            _ => Term::Iri(iri(input)?),
+        };
+        space(input);
+        Ok(Triple::new(subject, predicate, object))
+    }
+
+    fn blank(&self, input: &mut Input<'_>) -> Result<BlankNodeId, LineError> {
+        let label = blank_node_label(input).map_err(|_| LineError::Syntax)?;
+        BlankNodeId::try_new(self.scope.clone(), utf8(label)?.to_owned())
+            .map_err(|_| LineError::Syntax)
+    }
+
+    fn literal(&self, input: &mut Input<'_>) -> Result<Literal, LineError> {
+        let body = string_literal_quote(input).map_err(|_| LineError::Syntax)?;
+        let value = decode(body, true)?;
+        if input.starts_with(b"^^") {
+            take_prefix(input, b"^^")?;
+            return Literal::typed(value, iri(input)?).map_err(|_| LineError::Syntax);
+        }
+        if input.first() != Some(&b'@') {
+            return Ok(Literal::string(value));
+        }
+        let tag = lang_tag(input).map_err(|_| LineError::Syntax)?;
+        let language =
+            LanguageTag::try_new(utf8(tag.tag)?.to_owned()).map_err(|_| LineError::Syntax)?;
+        let direction = match tag.direction {
+            None => return Ok(Literal::language_tagged(value, language)),
+            Some(_) if self.version == RdfVersion::V11 => return Err(LineError::Syntax),
+            Some(LangDirection::Ltr) => BaseDirection::Ltr,
+            Some(LangDirection::Rtl) => BaseDirection::Rtl,
+        };
+        Ok(Literal::directional(value, language, direction))
+    }
+}
+
+async fn next_value<R: AsyncRead + Unpin, T>(
+    reader: &mut RecordReader<R>,
+    parse: impl Fn(&[u8]) -> Result<Option<T>, LineError>,
+) -> Result<Option<T>, LineError> {
+    while let Some(record) = reader.next_record().await.map_err(LineError::Record)? {
+        match parse(record) {
+            Ok(None) => continue,
+            Ok(value) => return Ok(value),
+            Err(error) => {
+                reader.stopped = true;
+                return Err(error);
+            }
+        }
+    }
+    Ok(None)
+}
+
+fn utf8(bytes: &[u8]) -> Result<&str, LineError> {
+    std::str::from_utf8(bytes).map_err(|_| LineError::Syntax)
+}
+
+fn record_input(record: &[u8]) -> Result<Input<'_>, LineError> {
+    utf8(record)?;
+    if record.contains(&b'\n') || record.contains(&b'\r') {
+        return Err(LineError::Syntax);
+    }
+    let mut input = Input::new(record);
+    space(&mut input);
+    Ok(input)
+}
+
+fn ignored(input: &Input<'_>) -> bool {
+    input.is_empty() || input.first() == Some(&b'#')
+}
+
+fn space(input: &mut Input<'_>) {
+    let bytes: &[u8] = input;
+    let count = bytes
+        .iter()
+        .take_while(|&&b| matches!(b, b' ' | b'\t'))
+        .count();
+    *input = Input::new(&bytes[count..]);
+}
+
+fn take_prefix(input: &mut Input<'_>, prefix: &[u8]) -> Result<(), LineError> {
+    let bytes: &[u8] = input;
+    *input = Input::new(bytes.strip_prefix(prefix).ok_or(LineError::Syntax)?);
+    Ok(())
+}
+
+fn finish(input: &mut Input<'_>) -> Result<(), LineError> {
+    space(input);
+    take_prefix(input, b".")?;
+    space(input);
+    if ignored(input) {
+        Ok(())
+    } else {
+        Err(LineError::Syntax)
+    }
+}
+
+fn iri(input: &mut Input<'_>) -> Result<Iri<String>, LineError> {
+    let body = iri_ref(input).map_err(|_| LineError::Syntax)?;
+    Iri::parse_owned(decode(body, false)?).map_err(|_| LineError::Syntax)
+}
+
+fn decode(mut bytes: &[u8], literal: bool) -> Result<String, LineError> {
+    let mut output = String::with_capacity(bytes.len());
+    while let Some(index) = bytes.iter().position(|&b| b == b'\\') {
+        output.push_str(utf8(&bytes[..index])?);
+        let escape = *bytes.get(index + 1).ok_or(LineError::Syntax)?;
+        bytes = &bytes[index + 2..];
+        let width = match escape {
+            b'u' => 4,
+            b'U' => 8,
+            other if literal => {
+                output.push(match other {
+                    b't' => '\t',
+                    b'b' => '\u{8}',
+                    b'n' => '\n',
+                    b'r' => '\r',
+                    b'f' => '\u{c}',
+                    b'"' => '"',
+                    39 => char::from(39),
+                    b'\\' => '\\',
+                    _ => return Err(LineError::Syntax),
+                });
+                continue;
+            }
+            _ => return Err(LineError::Syntax),
+        };
+        let digits = bytes.get(..width).ok_or(LineError::Syntax)?;
+        if !digits.iter().all(u8::is_ascii_hexdigit) {
+            return Err(LineError::Syntax);
+        }
+        let code = u32::from_str_radix(utf8(digits)?, 16).map_err(|_| LineError::Syntax)?;
+        output.push(char::from_u32(code).ok_or(LineError::Syntax)?);
+        bytes = &bytes[width..];
+    }
+    output.push_str(utf8(bytes)?);
+    Ok(output)
+}

@@ -114,3 +114,6 @@ impl<R: AsyncRead + Unpin> RecordReader<R> {
         }
     }
 }
+
+mod syntax;
+pub use syntax::{LineError, LineSyntax, RdfVersion};

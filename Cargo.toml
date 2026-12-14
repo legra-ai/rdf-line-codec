@@ -2,13 +2,16 @@
 name = "rdf-line-codec"
 version = "0.0.0"
 edition = "2024"
-rust-version = "1.99"
+rust-version = "1.99.1"
 description = "Streaming N-Triples and N-Quads codec"
 repository = "https://github.com/legra-ai/rdf-line-codec"
 license = "Apache-2.0"
 publish = false
 
 [dependencies]
+iri-rfc3987 = "=0.3.20"
+rdf-structural-model = "=0.7.28"
+rdf-winnow = "=0.1.1"
 tokio = { version = "1", features = ["io-util"] }
 
 [dev-dependencies]

@@ -6,7 +6,7 @@ use rdf_structural_model::{GraphName, Subject};
 use tokio::io::{AsyncReadExt, duplex};
 
 fn syntax(version: RdfVersion) -> LineSyntax {
-    LineSyntax::new(Iri::parse_owned("urn:doc".into()).unwrap(), version, 2).unwrap()
+    LineSyntax::new(Iri::parse_owned("urn:doc".into()).unwrap(), version, 2)
 }
 
 fn limit(n: usize) -> NonZeroUsize {
@@ -22,7 +22,7 @@ async fn pending_short_write_resumes_without_duplicating_prefix() {
         .parse_ntriple(&line[..line.len() - 1])
         .unwrap()
         .unwrap();
-    let mut writer = LineWriter::new(source, RdfVersion::V11, limit(128), 0).unwrap();
+    let mut writer = LineWriter::new(source, RdfVersion::V11, limit(128), 0);
     writer.stage_ntriple(&triple).unwrap();
     {
         let mut flush = std::pin::pin!(writer.flush());
@@ -50,7 +50,7 @@ async fn preserves_graph_blank_identity_and_escaped_literal_round_trip() {
         .parse_nquad(br#"_:g <urn:p> "line\n2"@en--rtl _:g ."#)
         .unwrap()
         .unwrap();
-    let mut writer = LineWriter::new(Vec::new(), RdfVersion::V12, limit(256), 2).unwrap();
+    let mut writer = LineWriter::new(Vec::new(), RdfVersion::V12, limit(256), 2);
     writer.stage_nquad(&quad).unwrap();
     writer.flush().await.unwrap();
     let bytes = writer.into_inner().unwrap();
@@ -74,13 +74,13 @@ fn rejects_record_limit_and_wrong_version_before_output() {
         .parse_ntriple(b"<urn:s> <urn:p> <<( <urn:a> <urn:b> <urn:c> )>> .")
         .unwrap()
         .unwrap();
-    let mut writer = LineWriter::new(Vec::new(), RdfVersion::V11, limit(128), 2).unwrap();
+    let mut writer = LineWriter::new(Vec::new(), RdfVersion::V11, limit(128), 2);
     assert!(matches!(
         writer.stage_ntriple(&triple),
         Err(WriteError::Version)
     ));
     assert!(writer.into_inner().unwrap().is_empty());
-    let mut writer = LineWriter::new(Vec::new(), RdfVersion::V12, limit(8), 2).unwrap();
+    let mut writer = LineWriter::new(Vec::new(), RdfVersion::V12, limit(8), 2);
     assert!(matches!(
         writer.stage_ntriple(&triple),
         Err(WriteError::TooLong { limit: 8 })
@@ -96,7 +96,7 @@ async fn io_failure_is_terminal() {
         .parse_ntriple(b"<urn:s> <urn:p> <urn:o> .")
         .unwrap()
         .unwrap();
-    let mut writer = LineWriter::new(source, RdfVersion::V11, limit(128), 0).unwrap();
+    let mut writer = LineWriter::new(source, RdfVersion::V11, limit(128), 0);
     writer.stage_ntriple(&triple).unwrap();
     assert!(matches!(writer.flush().await, Err(WriteError::Io(_))));
     assert!(matches!(

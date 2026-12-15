@@ -10,7 +10,6 @@ fn syntax(version: RdfVersion) -> LineSyntax {
         version,
         1,
     )
-    .unwrap()
 }
 
 #[test]

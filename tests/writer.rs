@@ -216,3 +216,41 @@ async fn preserving_labels_rejects_foreign_scopes_and_invalid_labels_before_outp
         "_:é.a <urn:p> <urn:o> .\n".as_bytes()
     );
 }
+
+#[tokio::test]
+async fn rdf11_canonical_ntriples_emits_literal_tab_without_escaping() {
+    let syntax = syntax(RdfVersion::V11);
+    let triple = syntax
+        .parse_ntriple(r#"<urn:s> <urn:p> "\t\b\f\r\n\"\\é"@EN ."#.as_bytes())
+        .unwrap()
+        .unwrap();
+    let expected = "<urn:s> <urn:p> \"\t\u{8}\u{c}\\r\\n\\\"\\\\é\"@EN .\n";
+    let mut writer = LineWriter::new(Vec::new(), RdfVersion::V11, limit(expected.len()), 0);
+    writer.stage_ntriple(&triple).unwrap();
+    writer.flush().await.unwrap();
+    let output = writer.into_inner().unwrap();
+    assert_eq!(output, expected.as_bytes());
+    assert_eq!(
+        syntax.parse_ntriple(output.trim_ascii_end()).unwrap(),
+        Some(triple)
+    );
+}
+
+#[tokio::test]
+async fn nquads_and_rdf12_ntriples_keep_escaped_tabs() {
+    let quad = syntax(RdfVersion::V11)
+        .parse_nquad(br#"<urn:s> <urn:p> "a\tb" ."#)
+        .unwrap()
+        .unwrap();
+    let expected = b"<urn:s> <urn:p> \"a\\tb\" .\n";
+    for (version, nquads) in [(RdfVersion::V11, true), (RdfVersion::V12, false)] {
+        let mut writer = LineWriter::new(Vec::new(), version, limit(expected.len()), 0);
+        if nquads {
+            writer.stage_nquad(&quad).unwrap();
+        } else {
+            writer.stage_ntriple(quad.triple()).unwrap();
+        }
+        writer.flush().await.unwrap();
+        assert_eq!(writer.into_inner().unwrap(), expected);
+    }
+}

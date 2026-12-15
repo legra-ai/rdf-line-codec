@@ -33,8 +33,8 @@ and N-Quads cases across RDF 1.1 and RDF 1.2. The writer also round-trips all
 108 positive documents under a per-document blank-node renaming. All 82 entries in the pinned RDF 1.2 canonical N-Triples and N-Quads
 manifests match their expected output byte for byte. These tests include
 whitespace around literal suffixes and an explicit single-scope writer mode
-that preserves valid source blank-node labels. The default writer can encode
-identities from multiple scopes. Neither label policy performs dataset
+that preserves valid source blank-node labels. RDF 1.1 N-Triples writes literal tabs directly under the canonical
+literal rules. The default writer can encode identities from multiple scopes. Neither label policy performs dataset
 canonicalization.
 
 ## Standards and conformance targets

@@ -79,15 +79,20 @@ impl<W: AsyncWrite + Unpin> LineWriter<W> {
 
     /// Validate and encode a triple without writing to the sink.
     pub fn stage_ntriple(&mut self, triple: &Triple) -> Result<(), WriteError> {
-        self.stage(triple, &GraphName::Default)
+        self.stage(triple, &GraphName::Default, self.version == RdfVersion::V12)
     }
 
     /// Validate and encode a quad without writing to the sink.
     pub fn stage_nquad(&mut self, quad: &Quad) -> Result<(), WriteError> {
-        self.stage(quad.triple(), quad.graph())
+        self.stage(quad.triple(), quad.graph(), true)
     }
 
-    fn stage(&mut self, triple: &Triple, graph: &GraphName) -> Result<(), WriteError> {
+    fn stage(
+        &mut self,
+        triple: &Triple,
+        graph: &GraphName,
+        escape_tabs: bool,
+    ) -> Result<(), WriteError> {
         if self.stopped {
             return Err(WriteError::Stopped);
         }
@@ -96,6 +101,7 @@ impl<W: AsyncWrite + Unpin> LineWriter<W> {
         }
         let mut encoder = Encoder {
             output: &mut self.record,
+            escape_tabs,
             limit: self.limit,
             version: self.version,
             depth: self.depth,
@@ -147,6 +153,7 @@ impl<W: AsyncWrite + Unpin> LineWriter<W> {
 
 struct Encoder<'a> {
     output: &'a mut Vec<u8>,
+    escape_tabs: bool,
     blank_node_scope: Option<&'a Iri<String>>,
     limit: usize,
     version: RdfVersion,
@@ -297,7 +304,7 @@ impl Encoder<'_> {
                 '\\' => self.append(b"\\\\")?,
                 '\n' => self.append(b"\\n")?,
                 '\r' => self.append(b"\\r")?,
-                '\t' => self.append(b"\\t")?,
+                '\t' if self.escape_tabs => self.append(b"\\t")?,
                 '\u{8}' if self.version == RdfVersion::V12 => self.append(b"\\b")?,
                 '\u{c}' if self.version == RdfVersion::V12 => self.append(b"\\f")?,
                 '\u{0}'..='\u{7}'

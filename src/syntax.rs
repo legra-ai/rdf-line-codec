@@ -29,7 +29,6 @@ pub enum LineError {
     Record(RecordError),
     Syntax,
     NestingLimit { limit: usize },
-    InvalidNestingLimit,
     UnsupportedVersion(String),
 }
 
@@ -40,9 +39,6 @@ impl std::fmt::Display for LineError {
             Self::Syntax => f.write_str("invalid RDF line record"),
             Self::UnsupportedVersion(version) => write!(f, "unsupported RDF version {version:?}"),
             Self::NestingLimit { limit } => write!(f, "triple term nesting exceeds {limit}"),
-            Self::InvalidNestingLimit => {
-                f.write_str("triple term nesting limit must be at most 32")
-            }
         }
     }
 }
@@ -65,15 +61,12 @@ pub struct LineSyntax {
 }
 
 impl LineSyntax {
-    pub fn new(scope: Iri<String>, version: RdfVersion, depth: usize) -> Result<Self, LineError> {
-        if depth > 32 {
-            return Err(LineError::InvalidNestingLimit);
-        }
-        Ok(Self {
+    pub fn new(scope: Iri<String>, version: RdfVersion, depth: usize) -> Self {
+        Self {
             scope,
             version,
             depth,
-        })
+        }
     }
 
     /// Parse a single physical record without its line terminator.
@@ -153,31 +146,42 @@ impl LineSyntax {
     }
 
     fn triple(&self, input: &mut Input<'_>, depth: usize) -> Result<Triple, LineError> {
-        let subject = if input.first() == Some(&b'_') {
-            Subject::BlankNode(self.blank(input)?)
-        } else {
-            Subject::Iri(iri(input)?)
-        };
-        space(input);
-        let predicate = iri(input)?;
-        space(input);
-        let object = match input.first() {
-            Some(b'_') => Term::BlankNode(self.blank(input)?),
-            Some(b'"') => Term::Literal(self.literal(input)?),
-            Some(b'<') if input.starts_with(b"<<(") && self.version == RdfVersion::V12 => {
-                let remaining = depth
-                    .checked_sub(1)
-                    .ok_or(LineError::NestingLimit { limit: self.depth })?;
+        // RDF 1.2 triple terms can nest only in object position. Retain the
+        // unfinished subject/predicate pairs in a caller-bounded frame stack,
+        // rather than consuming a Rust call frame for every nested term.
+        let mut parents = Vec::new();
+        loop {
+            let subject = if input.first() == Some(&b'_') {
+                Subject::BlankNode(self.blank(input)?)
+            } else {
+                Subject::Iri(iri(input)?)
+            };
+            space(input);
+            let predicate = iri(input)?;
+            space(input);
+            if input.starts_with(b"<<(") && self.version == RdfVersion::V12 {
+                if parents.len() == depth {
+                    return Err(LineError::NestingLimit { limit: self.depth });
+                }
                 take_prefix(input, b"<<(")?;
                 space(input);
-                let triple = self.triple(input, remaining)?;
-                take_prefix(input, b")>>")?;
-                Term::triple(triple)
+                parents.push((subject, predicate));
+                continue;
             }
-            _ => Term::Iri(iri(input)?),
-        };
-        space(input);
-        Ok(Triple::new(subject, predicate, object))
+            let object = match input.first() {
+                Some(b'_') => Term::BlankNode(self.blank(input)?),
+                Some(b'"') => Term::Literal(self.literal(input)?),
+                _ => Term::Iri(iri(input)?),
+            };
+            let mut triple = Triple::new(subject, predicate, object);
+            space(input);
+            while let Some((subject, predicate)) = parents.pop() {
+                take_prefix(input, b")>>")?;
+                triple = Triple::new(subject, predicate, Term::triple(triple));
+                space(input);
+            }
+            return Ok(triple);
+        }
     }
 
     fn blank(&self, input: &mut Input<'_>) -> Result<BlankNodeId, LineError> {

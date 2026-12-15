@@ -18,8 +18,6 @@ pub enum WriteError {
     Version,
     #[error("triple term nesting exceeds {limit}")]
     NestingLimit { limit: usize },
-    #[error("triple term nesting limit must be at most 32")]
-    InvalidNestingLimit,
     #[error("flush the staged record before staging another")]
     PendingRecord,
     #[error("line output stopped after an earlier I/O error")]
@@ -43,16 +41,8 @@ pub struct LineWriter<W> {
 
 impl<W: AsyncWrite + Unpin> LineWriter<W> {
     /// The byte limit counts the entire encoded record, including its newline.
-    pub fn new(
-        sink: W,
-        version: RdfVersion,
-        limit: NonZeroUsize,
-        depth: usize,
-    ) -> Result<Self, WriteError> {
-        if depth > 32 {
-            return Err(WriteError::InvalidNestingLimit);
-        }
-        Ok(Self {
+    pub fn new(sink: W, version: RdfVersion, limit: NonZeroUsize, depth: usize) -> Self {
+        Self {
             sink,
             record: Vec::new(),
             offset: 0,
@@ -60,7 +50,7 @@ impl<W: AsyncWrite + Unpin> LineWriter<W> {
             version,
             depth,
             stopped: false,
-        })
+        }
     }
 
     /// Validate and encode a triple without writing to the sink.
@@ -196,31 +186,39 @@ impl Encoder<'_> {
         self.append(b" .\n")
     }
 
-    fn triple(&mut self, triple: &Triple, remaining: usize) -> Result<(), WriteError> {
-        match triple.subject() {
-            Subject::Iri(iri) => self.iri(iri.as_str())?,
-            Subject::BlankNode(blank) => self.blank(blank)?,
-            Subject::Extension(never) => match *never {},
-        }
-        self.append(b" ")?;
-        self.iri(triple.predicate().as_str())?;
-        self.append(b" ")?;
-        match triple.object() {
-            Term::Iri(iri) => self.iri(iri.as_str()),
-            Term::BlankNode(blank) => self.blank(blank),
-            Term::Literal(literal) => self.literal(literal),
-            Term::Triple(inner) => {
-                if self.version == RdfVersion::V11 {
-                    return Err(WriteError::Version);
-                }
-                let remaining = remaining
-                    .checked_sub(1)
-                    .ok_or(WriteError::NestingLimit { limit: self.depth })?;
-                self.append(b"<<( ")?;
-                self.triple(inner, remaining)?;
-                self.append(b" )>>")
+    fn triple(&mut self, mut triple: &Triple, mut remaining: usize) -> Result<(), WriteError> {
+        let mut opened = 0_usize;
+        loop {
+            match triple.subject() {
+                Subject::Iri(iri) => self.iri(iri.as_str())?,
+                Subject::BlankNode(blank) => self.blank(blank)?,
+                Subject::Extension(never) => match *never {},
             }
-            Term::Extension(never) => match *never {},
+            self.append(b" ")?;
+            self.iri(triple.predicate().as_str())?;
+            self.append(b" ")?;
+            match triple.object() {
+                Term::Iri(iri) => self.iri(iri.as_str())?,
+                Term::BlankNode(blank) => self.blank(blank)?,
+                Term::Literal(literal) => self.literal(literal)?,
+                Term::Triple(inner) => {
+                    if self.version == RdfVersion::V11 {
+                        return Err(WriteError::Version);
+                    }
+                    remaining = remaining
+                        .checked_sub(1)
+                        .ok_or(WriteError::NestingLimit { limit: self.depth })?;
+                    self.append(b"<<( ")?;
+                    opened += 1;
+                    triple = inner;
+                    continue;
+                }
+                Term::Extension(never) => match *never {},
+            }
+            for _ in 0..opened {
+                self.append(b" )>>")?;
+            }
+            return Ok(());
         }
     }
 

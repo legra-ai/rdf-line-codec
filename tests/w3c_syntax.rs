@@ -8,7 +8,7 @@ async fn parse(bytes: &[u8], version: RdfVersion, quads: bool) -> Result<(), Lin
         Iri::parse_owned("urn:w3c-case".into()).unwrap(),
         version,
         32,
-    )?;
+    );
     let mut reader = RecordReader::new(bytes, NonZeroUsize::new(1 << 20).unwrap());
     if quads {
         while syntax.next_nquad(&mut reader).await?.is_some() {}
@@ -109,12 +109,10 @@ async fn positive_w3c_documents_round_trip_through_writer() {
             .filter_map(|row| row.strip_prefix("Positive\t"))
         {
             let source = std::fs::read(directory.join(row)).unwrap();
-            let src = LineSyntax::new(Iri::parse_owned("urn:source".into()).unwrap(), version, 32)
-                .unwrap();
-            let dst = LineSyntax::new(Iri::parse_owned("urn:output".into()).unwrap(), version, 32)
-                .unwrap();
+            let src = LineSyntax::new(Iri::parse_owned("urn:source".into()).unwrap(), version, 32);
+            let dst = LineSyntax::new(Iri::parse_owned("urn:output".into()).unwrap(), version, 32);
             let mut records = RecordReader::new(source.as_slice(), limit);
-            let mut writer = LineWriter::new(Vec::new(), version, limit, 32).unwrap();
+            let mut writer = LineWriter::new(Vec::new(), version, limit, 32);
             let mut expected = Vec::new();
             if quads {
                 while let Some(quad) = src.next_nquad(&mut records).await.unwrap() {

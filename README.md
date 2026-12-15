@@ -11,6 +11,18 @@ or pulls the next triple or quad asynchronously. It returns
 version, and a triple-term nesting limit. N-Quads preserves blank-node graph
 names. A stream error terminates that reader.
 
+Nesting follows the caller's configured budget, including depths above 32.
+The parser uses an explicit frame stack bounded by that budget; the writer
+walks nested object terms without recursive calls. A value beyond the budget
+fails before delivery. This text-codec budget is independent of the structural
+model's Serde decoding limits. Callers also bound physical records and encoded
+output records, and choose depths appropriate to downstream term processing.
+
+`LineSyntax::new` and `LineWriter::new` return their configured values directly.
+Parsing, staging and I/O remain fallible. Callers migrating from 0.0.1 remove
+the constructor `?` or `unwrap()`; the obsolete `InvalidNestingLimit` errors
+are removed.
+
 `LineWriter` stages one bounded record at a time and flushes it through
 Tokio. A cancelled flush can be resumed on the same writer. Blank-node labels
 are generated from scoped identities without a dataset-sized map. The reader

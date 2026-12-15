@@ -10,4 +10,4 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       # Trusted metadata-only action: never check out or execute PR code here.
-      - uses: legra-ai/github-actions/.github/actions/conventional-commit@5551dcd7b9e2d99a30ead2dd2818400f8000b2ec
+      - uses: legra-ai/github-actions/.github/actions/conventional-commit@d5dfe6ec8e071057b413252d4696afb4c9c0dd15

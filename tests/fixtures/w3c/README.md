@@ -15,3 +15,8 @@ Each cases.tsv projects the manifest entry list to the declared syntax
 expectation and action filename in order. The runner requires every fixture
 and checks the count per partition. Negative cases must return a syntax error.
 Canonical serialization manifests are separate from these syntax suites.
+
+`rdf12-canonical-literals` contains three input and expected-output pairs
+from the pinned RDF 1.2 N-Quads canonical manifest. The writer tests compare
+the exact bytes for control characters, directional language tags and UTF-8
+boundary characters.

@@ -222,6 +222,30 @@ impl Encoder<'_> {
         }
     }
 
+    // The caller supplies a BMP character covered by the RDF 1.2 literal rules.
+    fn uchar(&mut self, ch: char) -> Result<(), WriteError> {
+        const HEX: &[u8; 16] = b"0123456789ABCDEF";
+        let code = ch as usize;
+        self.append(&[
+            b'\\',
+            b'u',
+            HEX[(code >> 12) & 15],
+            HEX[(code >> 8) & 15],
+            HEX[(code >> 4) & 15],
+            HEX[code & 15],
+        ])
+    }
+
+    fn language(&mut self, language: &str) -> Result<(), WriteError> {
+        if self.version == RdfVersion::V11 {
+            return self.text(language);
+        }
+        for byte in language.bytes() {
+            self.append(&[byte.to_ascii_lowercase()])?;
+        }
+        Ok(())
+    }
+
     fn literal(&mut self, literal: &Literal) -> Result<(), WriteError> {
         self.append(b"\"")?;
         for ch in literal.lexical().chars() {
@@ -231,6 +255,18 @@ impl Encoder<'_> {
                 '\n' => self.append(b"\\n")?,
                 '\r' => self.append(b"\\r")?,
                 '\t' => self.append(b"\\t")?,
+                '\u{8}' if self.version == RdfVersion::V12 => self.append(b"\\b")?,
+                '\u{c}' if self.version == RdfVersion::V12 => self.append(b"\\f")?,
+                '\u{0}'..='\u{7}'
+                | '\u{b}'
+                | '\u{e}'..='\u{1f}'
+                | '\u{7f}'
+                | '\u{fffe}'
+                | '\u{ffff}'
+                    if self.version == RdfVersion::V12 =>
+                {
+                    self.uchar(ch)?;
+                }
                 _ => self.text(ch.encode_utf8(&mut [0; 4]))?,
             }
         }
@@ -246,7 +282,7 @@ impl Encoder<'_> {
             }
             LiteralFacets::Language(language) => {
                 self.append(b"@")?;
-                self.text(language.as_str())
+                self.language(language.as_str())
             }
             LiteralFacets::Directional {
                 language,
@@ -256,7 +292,7 @@ impl Encoder<'_> {
                     return Err(WriteError::Version);
                 }
                 self.append(b"@")?;
-                self.text(language.as_str())?;
+                self.language(language.as_str())?;
                 self.append(b"--")?;
                 self.text(direction.as_str())
             }

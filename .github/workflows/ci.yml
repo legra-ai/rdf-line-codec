@@ -142,12 +142,12 @@ jobs:
       - uses: legra-ai/github-actions/.github/actions/generate-changelog@5551dcd7b9e2d99a30ead2dd2818400f8000b2ec
         with:
           revision: ${{ needs.prepare.outputs.revision }}
-          output-file: CHANGELOG_RELEASE.md
+          output-file: ${{ runner.temp }}/CHANGELOG_RELEASE.md
       - uses: softprops/action-gh-release@v3
         with:
           tag_name: v${{ needs.prepare.outputs.version }}
           target_commitish: ${{ needs.prepare.outputs.revision }}
-          body_path: CHANGELOG_RELEASE.md
+          body_path: ${{ runner.temp }}/CHANGELOG_RELEASE.md
           draft: true
       - uses: legra-ai/github-actions/.github/actions/publish-tested-crate@5551dcd7b9e2d99a30ead2dd2818400f8000b2ec
         with:

@@ -193,8 +193,14 @@ impl LineSyntax {
     fn literal(&self, input: &mut Input<'_>) -> Result<Literal, LineError> {
         let body = string_literal_quote(input).map_err(|_| LineError::Syntax)?;
         let value = decode(body, true)?;
+        if self.version == RdfVersion::V12 {
+            space(input);
+        }
         if input.starts_with(b"^^") {
             take_prefix(input, b"^^")?;
+            if self.version == RdfVersion::V12 {
+                space(input);
+            }
             return Literal::typed(value, iri(input)?).map_err(|_| LineError::Syntax);
         }
         if input.first() != Some(&b'@') {

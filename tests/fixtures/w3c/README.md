@@ -20,3 +20,8 @@ Canonical serialization manifests are separate from these syntax suites.
 from the pinned RDF 1.2 N-Quads canonical manifest. The writer tests compare
 the exact bytes for control characters, directional language tags and UTF-8
 boundary characters.
+
+`rdf12-triples-canonical` and `rdf12-quads-canonical` contain the original
+manifests and all active action/result pairs at the same upstream revision.
+Each `cases.tsv` projects the 41 active entries in manifest order. The
+runner checks exact output bytes using the async reader and writer.

@@ -1,8 +1,10 @@
 use std::{io, num::NonZeroUsize};
 
+use iri_rfc3987::Iri;
 use rdf_structural_model::{
     BlankNodeId, GraphName, Literal, LiteralFacets, Quad, Subject, Term, Triple,
 };
+use rdf_winnow::pn::{is_pn_chars, is_pn_chars_u};
 use tokio::io::{AsyncWrite, AsyncWriteExt};
 
 use crate::RdfVersion;
@@ -18,6 +20,10 @@ pub enum WriteError {
     Version,
     #[error("triple term nesting exceeds {limit}")]
     NestingLimit { limit: usize },
+    #[error("blank node does not belong to the configured document scope")]
+    BlankNodeScope,
+    #[error("blank node identifier is not a line-syntax label")]
+    BlankNodeLabel,
     #[error("flush the staged record before staging another")]
     PendingRecord,
     #[error("line output stopped after an earlier I/O error")]
@@ -37,6 +43,7 @@ pub struct LineWriter<W> {
     version: RdfVersion,
     depth: usize,
     stopped: bool,
+    blank_node_scope: Option<Iri<String>>,
 }
 
 impl<W: AsyncWrite + Unpin> LineWriter<W> {
@@ -50,7 +57,24 @@ impl<W: AsyncWrite + Unpin> LineWriter<W> {
             version,
             depth,
             stopped: false,
+            blank_node_scope: None,
         }
+    }
+
+    /// Preserve valid source labels from a single document scope.
+    ///
+    /// Staging refuses a blank node outside that scope or with an invalid
+    /// line label. Use [Self::new] to encode identities from multiple scopes.
+    pub fn preserving_blank_node_labels(
+        sink: W,
+        version: RdfVersion,
+        limit: NonZeroUsize,
+        depth: usize,
+        scope: Iri<String>,
+    ) -> Self {
+        let mut writer = Self::new(sink, version, limit, depth);
+        writer.blank_node_scope = Some(scope);
+        writer
     }
 
     /// Validate and encode a triple without writing to the sink.
@@ -75,6 +99,7 @@ impl<W: AsyncWrite + Unpin> LineWriter<W> {
             limit: self.limit,
             version: self.version,
             depth: self.depth,
+            blank_node_scope: self.blank_node_scope.as_ref(),
         };
         if let Err(error) = encoder.record(triple, graph) {
             self.record.clear();
@@ -122,6 +147,7 @@ impl<W: AsyncWrite + Unpin> LineWriter<W> {
 
 struct Encoder<'a> {
     output: &'a mut Vec<u8>,
+    blank_node_scope: Option<&'a Iri<String>>,
     limit: usize,
     version: RdfVersion,
     depth: usize,
@@ -155,6 +181,23 @@ impl Encoder<'_> {
     // Use an injective document label for the (scope, label) pair. This
     // preserves identity across positions without a document-sized map.
     fn blank(&mut self, blank: &BlankNodeId) -> Result<(), WriteError> {
+        if let Some(scope) = self.blank_node_scope {
+            if blank.scope() != scope {
+                return Err(WriteError::BlankNodeScope);
+            }
+            let label = blank.label();
+            let mut chars = label.chars();
+            if !chars
+                .next()
+                .is_some_and(|ch| is_pn_chars_u(ch) || ch.is_ascii_digit())
+                || label.ends_with('.')
+                || !chars.all(|ch| ch == '.' || is_pn_chars(ch))
+            {
+                return Err(WriteError::BlankNodeLabel);
+            }
+            self.append(b"_:")?;
+            return self.text(label);
+        }
         self.append(b"_:b")?;
         self.hex(blank.scope().as_str().as_bytes())?;
         self.append(b"_")?;

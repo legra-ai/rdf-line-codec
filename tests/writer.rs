@@ -169,3 +169,50 @@ async fn selected_w3c_rdf12_literal_outputs_match_canonical_bytes() {
         assert_eq!(writer.into_inner().unwrap(), expected);
     }
 }
+
+#[tokio::test]
+async fn preserving_labels_rejects_foreign_scopes_and_invalid_labels_before_output() {
+    use rdf_structural_model::{BlankNodeId, Triple};
+
+    let scope = Iri::parse_owned("urn:doc".to_owned()).unwrap();
+    let foreign = Iri::parse_owned("urn:foreign".to_owned()).unwrap();
+    let predicate = Iri::parse_owned("urn:p".to_owned()).unwrap();
+    let parsed = syntax(RdfVersion::V12)
+        .parse_ntriple("_:é.a <urn:p> <urn:o> .".as_bytes())
+        .unwrap()
+        .unwrap();
+    let mut writer = LineWriter::preserving_blank_node_labels(
+        Vec::new(),
+        RdfVersion::V12,
+        limit(256),
+        0,
+        scope.clone(),
+    );
+
+    let foreign_triple = Triple::new(
+        Subject::BlankNode(BlankNodeId::try_new(foreign, "é.a".to_owned()).unwrap()),
+        predicate.clone(),
+        parsed.object().clone(),
+    );
+    assert!(matches!(
+        writer.stage_ntriple(&foreign_triple),
+        Err(WriteError::BlankNodeScope)
+    ));
+    for label in ["bad.", "has space", "-bad"] {
+        let invalid_triple = Triple::new(
+            Subject::BlankNode(BlankNodeId::try_new(scope.clone(), label.to_owned()).unwrap()),
+            predicate.clone(),
+            parsed.object().clone(),
+        );
+        assert!(matches!(
+            writer.stage_ntriple(&invalid_triple),
+            Err(WriteError::BlankNodeLabel)
+        ));
+    }
+    writer.stage_ntriple(&parsed).unwrap();
+    writer.flush().await.unwrap();
+    assert_eq!(
+        writer.into_inner().unwrap(),
+        "_:é.a <urn:p> <urn:o> .\n".as_bytes()
+    );
+}

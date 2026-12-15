@@ -1,6 +1,6 @@
 # rdf-line-codec
 
-Planned Rust reader and writer for N-Triples and N-Quads.
+Streaming Rust reader and writer for N-Triples and N-Quads.
 
 The first implementation slice provides `RecordReader`, a Tokio pull reader
 shared by both formats. It accepts CR, LF, and CRLF, borrows each completed
@@ -30,8 +30,9 @@ recognizes RDF 1.2 version announcements as document hints.
 
 The [pinned W3C syntax suites](tests/fixtures/w3c/README.md) cover 213 N-Triples
 and N-Quads cases across RDF 1.1 and RDF 1.2. The writer also round-trips all
-108 positive documents under a per-document blank-node renaming. Canonical
-serialization has its own conformance suite.
+108 positive documents under a per-document blank-node renaming. The RDF 1.2 writer emits canonical literal escapes and lowercase language
+tags. Three pinned W3C canonical N-Quads fixtures check the exact output
+bytes for those rules. Full canonical serialization qualification remains open.
 
 ## Standards and conformance targets
 

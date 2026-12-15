@@ -104,3 +104,68 @@ async fn io_failure_is_terminal() {
         Err(WriteError::Stopped)
     ));
 }
+
+#[tokio::test]
+async fn rdf12_writer_canonicalizes_literal_escapes_and_language_case() {
+    let syntax = syntax(RdfVersion::V12);
+    let mut writer = LineWriter::new(Vec::new(), RdfVersion::V12, limit(512), 2);
+    let triple = syntax
+        .parse_ntriple(
+            r#"<urn:s> <urn:p> "\u0000\u0007\u0008\u000B\u000C\u001F\u007F\uFFFEé"@EN-GB ."#
+                .as_bytes(),
+        )
+        .unwrap()
+        .unwrap();
+    writer.stage_ntriple(&triple).unwrap();
+    writer.flush().await.unwrap();
+    let quad = syntax
+        .parse_nquad(br#"<urn:s> <urn:p> "chat"@EN-GB--ltr <urn:g> ."#)
+        .unwrap()
+        .unwrap();
+    writer.stage_nquad(&quad).unwrap();
+    writer.flush().await.unwrap();
+    let output = String::from_utf8(writer.into_inner().unwrap()).unwrap();
+    assert_eq!(
+        output,
+        concat!(
+            r#"<urn:s> <urn:p> "\u0000\u0007\b\u000B\f\u001F\u007F\uFFFEé"@en-gb ."#,
+            "\n",
+            r#"<urn:s> <urn:p> "chat"@en-gb--ltr <urn:g> ."#,
+            "\n",
+        )
+    );
+}
+
+#[tokio::test]
+async fn selected_w3c_rdf12_literal_outputs_match_canonical_bytes() {
+    macro_rules! fixture {
+        ($stem:literal) => {
+            (
+                include_bytes!(concat!(
+                    "fixtures/w3c/rdf12-canonical-literals/",
+                    $stem,
+                    ".nq"
+                ))
+                .as_slice(),
+                include_bytes!(concat!(
+                    "fixtures/w3c/rdf12-canonical-literals/",
+                    $stem,
+                    "-c14n.nq"
+                ))
+                .as_slice(),
+            )
+        };
+    }
+    let syntax = syntax(RdfVersion::V12);
+    for (input, expected) in [
+        fixture!("literal_all_controls"),
+        fixture!("dirlangtagged_string"),
+        fixture!("literal_with_UTF8_boundaries"),
+    ] {
+        let quad = syntax.parse_nquad(input.trim_ascii_end()).unwrap().unwrap();
+        let mut writer = LineWriter::new(Vec::new(), RdfVersion::V12, limit(expected.len()), 2);
+        writer.stage_nquad(&quad).unwrap();
+        writer.flush().await.unwrap();
+        assert_eq!(writer.into_inner().unwrap(), expected);
+    }
+}

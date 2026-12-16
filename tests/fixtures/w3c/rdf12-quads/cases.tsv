@@ -19,9 +19,13 @@ Negative	nquads12-bad-reified-syntax-1.nq
 Negative	nquads12-bad-reified-syntax-2.nq
 Negative	nquads12-bad-reified-syntax-3.nq
 Negative	nquads12-bad-reified-syntax-4.nq
+Negative	nquads12-bad-iri-1.nq
 Negative	nquads12-bnode-bad-annotated-syntax-1.nq
 Negative	nquads12-bnode-bad-annotated-syntax-2.nq
 Negative	nquads12-nested-bad-annotated-syntax-1.nq
 Negative	nquads12-nested-bad-annotated-syntax-2.nq
 Negative	nquads-langdir-bad-1.nq
 Negative	nquads-langdir-bad-2.nq
+Negative	nquads-langdir-bad-3.nq
+Negative	nquads-langdir-bad-4.nq
+Negative	nquads-langdir-bad-5.nq

@@ -31,6 +31,13 @@ can stage an explicit announcement using `stage_version_announcement`.
 The announcement follows the same byte limit and resumable flush contract
 as triples and quads. The hint leaves the configured grammar unchanged.
 
+With `RdfVersion::V11`, call `parse_rdf11_ntriple` or `parse_rdf11_nquad`
+for individual records, or `next_rdf11_ntriple` or `next_rdf11_nquad` for
+Tokio streams. These methods return native RDF 1.1 values and preserve
+ordinary datatype IRIs such as `rdf:dirLangString`, whose literal rules
+changed in RDF 1.2. The existing reader and writer methods use RDF 1.2
+structural values in both grammar modes.
+
 The [pinned W3C syntax suites](tests/fixtures/w3c/README.md) cover 213 N-Triples
 and N-Quads cases across RDF 1.1 and RDF 1.2. The writer also round-trips all
 108 positive documents under a per-document blank-node renaming. All 82 entries in the pinned RDF 1.2 canonical N-Triples and N-Quads

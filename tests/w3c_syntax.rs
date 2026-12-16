@@ -10,10 +10,13 @@ async fn parse(bytes: &[u8], version: RdfVersion, quads: bool) -> Result<(), Lin
         32,
     );
     let mut reader = RecordReader::new(bytes, NonZeroUsize::new(1 << 20).unwrap());
-    if quads {
-        while syntax.next_nquad(&mut reader).await?.is_some() {}
-    } else {
-        while syntax.next_ntriple(&mut reader).await?.is_some() {}
+    match (version, quads) {
+        (RdfVersion::V11, false) => {
+            while syntax.next_rdf11_ntriple(&mut reader).await?.is_some() {}
+        }
+        (RdfVersion::V11, true) => while syntax.next_rdf11_nquad(&mut reader).await?.is_some() {},
+        (RdfVersion::V12, false) => while syntax.next_ntriple(&mut reader).await?.is_some() {},
+        (RdfVersion::V12, true) => while syntax.next_nquad(&mut reader).await?.is_some() {},
     }
     Ok(())
 }

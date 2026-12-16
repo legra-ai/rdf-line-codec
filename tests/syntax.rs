@@ -110,3 +110,47 @@ async fn version_announcement_is_a_hint_in_rdf12_streams() {
             .is_err()
     );
 }
+
+#[tokio::test]
+async fn rdf11_native_line_values_preserve_an_ordinary_datatype_reserved_in_rdf12() {
+    use rdf_structural_model::Rdf11Term;
+
+    let statement = br#"<urn:s> <urn:p> "opaque"^^<http://www.w3.org/1999/02/22-rdf-syntax-ns#dirLangString> ."#;
+    let triple = syntax(RdfVersion::V11)
+        .parse_rdf11_ntriple(statement)
+        .unwrap()
+        .unwrap();
+    let Rdf11Term::Literal(literal) = triple.into_parts().2 else {
+        panic!("expected literal");
+    };
+    assert_eq!(literal.lexical(), "opaque");
+    assert_eq!(
+        literal.metadata().datatype().as_str(),
+        "http://www.w3.org/1999/02/22-rdf-syntax-ns#dirLangString",
+    );
+    assert!(syntax(RdfVersion::V12).parse_ntriple(statement).is_err());
+
+    let quad = br#"_:s <urn:p> "opaque"^^<http://www.w3.org/1999/02/22-rdf-syntax-ns#dirLangString> <urn:g> ."#;
+    let mut reader = RecordReader::new(&quad[..], std::num::NonZeroUsize::new(256).unwrap());
+    let result = syntax(RdfVersion::V11)
+        .next_rdf11_nquad(&mut reader)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(matches!(
+        result.into_parts().1,
+        rdf_structural_model::GraphName::Iri(_)
+    ));
+}
+
+#[tokio::test]
+async fn native_rdf11_requires_rdf11_grammar_before_reading() {
+    let empty = b"";
+    let mut reader = RecordReader::new(&empty[..], std::num::NonZeroUsize::new(4).unwrap());
+    assert!(
+        syntax(RdfVersion::V12)
+            .next_rdf11_ntriple(&mut reader)
+            .await
+            .is_err()
+    );
+}

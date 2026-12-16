@@ -37,7 +37,11 @@ Tokio streams. These methods return native RDF 1.1 values and preserve
 ordinary datatype IRIs such as `rdf:dirLangString`, whose literal rules
 changed in RDF 1.2. Stage native triples and quads with
 `stage_rdf11_ntriple` or `stage_rdf11_nquad`, then await `flush` before
-staging another record. The original reader and writer methods accept
+staging another record. Native RDF 1.1 values follow RDF 1.1 Concepts term
+equality: a simple literal equals its `xsd:string` form, language tags compare
+case-insensitively, IRIs and lexical forms compare without normalization after
+escape decoding, and blank-node labels are scoped to the reader's document.
+The original reader and writer methods accept
 RDF 1.2 structural values in both grammar modes.
 
 The [pinned W3C syntax suites](tests/fixtures/w3c/README.md) cover 222 N-Triples

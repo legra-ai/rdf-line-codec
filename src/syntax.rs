@@ -1,6 +1,7 @@
 use iri_rfc3987::Iri;
 use rdf_structural_model::{
-    BaseDirection, BlankNodeId, GraphName, LanguageTag, Literal, Quad, Subject, Term, Triple,
+    BaseDirection, BlankNodeId, GraphName, LanguageTag, Literal, Quad, Rdf11Literal, Rdf11Quad,
+    Rdf11Term, Rdf11Triple, Subject, Term, Triple,
 };
 use rdf_winnow::{Input, LangDirection, blank_node_label, iri_ref, lang_tag, string_literal_quote};
 use tokio::io::AsyncRead;
@@ -87,13 +88,77 @@ impl LineSyntax {
             return Ok(None);
         }
         let triple = self.triple(&mut input, self.depth)?;
-        let graph = match input.first() {
-            Some(b'.') => GraphName::Default,
-            Some(b'_') => GraphName::BlankNode(self.blank(&mut input)?),
-            _ => GraphName::Iri(iri(&mut input)?),
-        };
+        let graph = self.graph(&mut input)?;
         finish(&mut input)?;
         Ok(Some(Quad::new(triple, graph)))
+    }
+
+    /// Parse a physical N-Triples record into native RDF 1.1 values.
+    /// Requires an RDF 1.1 configuration.
+    pub fn parse_rdf11_ntriple(&self, record: &[u8]) -> Result<Option<Rdf11Triple>, LineError> {
+        self.parse_rdf11_record(record, |triple, _| Ok(triple))
+    }
+
+    /// Parse a physical N-Quads record into native RDF 1.1 values.
+    /// Requires an RDF 1.1 configuration.
+    pub fn parse_rdf11_nquad(&self, record: &[u8]) -> Result<Option<Rdf11Quad>, LineError> {
+        self.parse_rdf11_record(record, |triple, input| {
+            Ok(Rdf11Quad::new(triple, self.graph(input)?))
+        })
+    }
+
+    pub async fn next_rdf11_ntriple<R: AsyncRead + Unpin>(
+        &self,
+        reader: &mut RecordReader<R>,
+    ) -> Result<Option<Rdf11Triple>, LineError> {
+        self.require_rdf11()?;
+        next_value(reader, |record| self.parse_rdf11_ntriple(record)).await
+    }
+
+    pub async fn next_rdf11_nquad<R: AsyncRead + Unpin>(
+        &self,
+        reader: &mut RecordReader<R>,
+    ) -> Result<Option<Rdf11Quad>, LineError> {
+        self.require_rdf11()?;
+        next_value(reader, |record| self.parse_rdf11_nquad(record)).await
+    }
+
+    fn parse_rdf11_record<T>(
+        &self,
+        record: &[u8],
+        statement: impl FnOnce(Rdf11Triple, &mut Input<'_>) -> Result<T, LineError>,
+    ) -> Result<Option<T>, LineError> {
+        self.require_rdf11()?;
+        let mut input = record_input(record)?;
+        if ignored(&input) {
+            return Ok(None);
+        }
+        let (subject, predicate) = self.head(&mut input)?;
+        let object = match input.first() {
+            Some(b'_') => Rdf11Term::BlankNode(self.blank(&mut input)?),
+            Some(b'"') => Rdf11Term::Literal(self.literal_parts(&mut input)?.into_rdf11()?),
+            _ => Rdf11Term::Iri(iri(&mut input)?),
+        };
+        space(&mut input);
+        let result = statement(Rdf11Triple::new(subject, predicate, object), &mut input)?;
+        finish(&mut input)?;
+        Ok(Some(result))
+    }
+
+    fn require_rdf11(&self) -> Result<(), LineError> {
+        if self.version == RdfVersion::V11 {
+            Ok(())
+        } else {
+            Err(LineError::Syntax)
+        }
+    }
+
+    fn graph(&self, input: &mut Input<'_>) -> Result<GraphName, LineError> {
+        match input.first() {
+            Some(b'.') => Ok(GraphName::Default),
+            Some(b'_') => Ok(GraphName::BlankNode(self.blank(input)?)),
+            _ => Ok(GraphName::Iri(iri(input)?)),
+        }
     }
 
     /// Recognize a case-sensitive RDF 1.2 VERSION announcement. This
@@ -151,14 +216,7 @@ impl LineSyntax {
         // rather than consuming a Rust call frame for every nested term.
         let mut parents = Vec::new();
         loop {
-            let subject = if input.first() == Some(&b'_') {
-                Subject::BlankNode(self.blank(input)?)
-            } else {
-                Subject::Iri(iri(input)?)
-            };
-            space(input);
-            let predicate = iri(input)?;
-            space(input);
+            let (subject, predicate) = self.head(input)?;
             if input.starts_with(b"<<(") && self.version == RdfVersion::V12 {
                 if parents.len() == depth {
                     return Err(LineError::NestingLimit { limit: self.depth });
@@ -170,7 +228,7 @@ impl LineSyntax {
             }
             let object = match input.first() {
                 Some(b'_') => Term::BlankNode(self.blank(input)?),
-                Some(b'"') => Term::Literal(self.literal(input)?),
+                Some(b'"') => Term::Literal(self.literal_parts(input)?.into_rdf12()?),
                 _ => Term::Iri(iri(input)?),
             };
             let mut triple = Triple::new(subject, predicate, object);
@@ -184,13 +242,25 @@ impl LineSyntax {
         }
     }
 
+    fn head(&self, input: &mut Input<'_>) -> Result<(Subject, Iri<String>), LineError> {
+        let subject = if input.first() == Some(&b'_') {
+            Subject::BlankNode(self.blank(input)?)
+        } else {
+            Subject::Iri(iri(input)?)
+        };
+        space(input);
+        let predicate = iri(input)?;
+        space(input);
+        Ok((subject, predicate))
+    }
+
     fn blank(&self, input: &mut Input<'_>) -> Result<BlankNodeId, LineError> {
         let label = blank_node_label(input).map_err(|_| LineError::Syntax)?;
         BlankNodeId::try_new(self.scope.clone(), utf8(label)?.to_owned())
             .map_err(|_| LineError::Syntax)
     }
 
-    fn literal(&self, input: &mut Input<'_>) -> Result<Literal, LineError> {
+    fn literal_parts(&self, input: &mut Input<'_>) -> Result<LiteralParts, LineError> {
         let body = string_literal_quote(input).map_err(|_| LineError::Syntax)?;
         let value = decode(body, true)?;
         if self.version == RdfVersion::V12 {
@@ -201,21 +271,54 @@ impl LineSyntax {
             if self.version == RdfVersion::V12 {
                 space(input);
             }
-            return Literal::typed(value, iri(input)?).map_err(|_| LineError::Syntax);
+            return Ok(LiteralParts::Typed(value, iri(input)?));
         }
         if input.first() != Some(&b'@') {
-            return Ok(Literal::string(value));
+            return Ok(LiteralParts::String(value));
         }
         let tag = lang_tag(input).map_err(|_| LineError::Syntax)?;
         let language =
             LanguageTag::try_new(utf8(tag.tag)?.to_owned()).map_err(|_| LineError::Syntax)?;
         let direction = match tag.direction {
-            None => return Ok(Literal::language_tagged(value, language)),
+            None => return Ok(LiteralParts::Language(value, language)),
             Some(_) if self.version == RdfVersion::V11 => return Err(LineError::Syntax),
             Some(LangDirection::Ltr) => BaseDirection::Ltr,
             Some(LangDirection::Rtl) => BaseDirection::Rtl,
         };
-        Ok(Literal::directional(value, language, direction))
+        Ok(LiteralParts::Directional(value, language, direction))
+    }
+}
+
+enum LiteralParts {
+    String(String),
+    Typed(String, Iri<String>),
+    Language(String, LanguageTag),
+    Directional(String, LanguageTag, BaseDirection),
+}
+
+impl LiteralParts {
+    fn into_rdf11(self) -> Result<Rdf11Literal, LineError> {
+        match self {
+            Self::String(value) => Ok(Rdf11Literal::string(value)),
+            Self::Typed(value, datatype) => {
+                Rdf11Literal::typed(value, datatype).map_err(|_| LineError::Syntax)
+            }
+            Self::Language(value, language) => Ok(Rdf11Literal::language_tagged(value, language)),
+            Self::Directional(..) => Err(LineError::Syntax),
+        }
+    }
+
+    fn into_rdf12(self) -> Result<Literal, LineError> {
+        match self {
+            Self::String(value) => Ok(Literal::string(value)),
+            Self::Typed(value, datatype) => {
+                Literal::typed(value, datatype).map_err(|_| LineError::Syntax)
+            }
+            Self::Language(value, language) => Ok(Literal::language_tagged(value, language)),
+            Self::Directional(value, language, direction) => {
+                Ok(Literal::directional(value, language, direction))
+            }
+        }
     }
 }
 

@@ -153,3 +153,81 @@ async fn positive_w3c_documents_round_trip_through_writer() {
     assert_eq!(passed, 108);
     println!("{passed} positive round trips");
 }
+
+#[tokio::test]
+async fn positive_rdf11_documents_round_trip_through_native_writer() {
+    use rdf_line_codec::LineWriter;
+
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/w3c");
+    let limit = NonZeroUsize::new(1 << 20).unwrap();
+    let scope = Iri::parse_owned("urn:w3c-native".into()).unwrap();
+    let syntax = LineSyntax::new(scope.clone(), RdfVersion::V11, 0);
+    for (partition, quads, expected) in [("rdf11-triples", false, 41), ("rdf11-quads", true, 53)] {
+        let directory = root.join(partition);
+        let cases = std::fs::read_to_string(directory.join("cases.tsv")).unwrap();
+        let mut passed = 0;
+        for row in cases
+            .lines()
+            .filter_map(|row| row.strip_prefix("Positive\t"))
+        {
+            let source = std::fs::read(directory.join(row)).unwrap();
+            let mut records = RecordReader::new(source.as_slice(), limit);
+            let mut writer = LineWriter::preserving_blank_node_labels(
+                Vec::new(),
+                RdfVersion::V11,
+                limit,
+                0,
+                scope.clone(),
+            );
+            if quads {
+                let mut expected = Vec::new();
+                while let Some(quad) = syntax.next_rdf11_nquad(&mut records).await.unwrap() {
+                    writer.stage_rdf11_nquad(&quad).unwrap();
+                    writer.flush().await.unwrap();
+                    expected.push(quad);
+                }
+                let output = writer.into_inner().unwrap();
+                let mut actual = RecordReader::new(output.as_slice(), limit);
+                for quad in expected {
+                    assert_eq!(
+                        syntax.next_rdf11_nquad(&mut actual).await.unwrap(),
+                        Some(quad),
+                        "{row}"
+                    );
+                }
+                assert!(
+                    syntax
+                        .next_rdf11_nquad(&mut actual)
+                        .await
+                        .unwrap()
+                        .is_none()
+                );
+            } else {
+                let mut expected = Vec::new();
+                while let Some(triple) = syntax.next_rdf11_ntriple(&mut records).await.unwrap() {
+                    writer.stage_rdf11_ntriple(&triple).unwrap();
+                    writer.flush().await.unwrap();
+                    expected.push(triple);
+                }
+                let output = writer.into_inner().unwrap();
+                let mut actual = RecordReader::new(output.as_slice(), limit);
+                for triple in expected {
+                    assert_eq!(
+                        syntax.next_rdf11_ntriple(&mut actual).await.unwrap(),
+                        Some(triple),
+                        "{row}"
+                    );
+                }
+                assert!(
+                    syntax
+                        .next_rdf11_ntriple(&mut actual)
+                        .await
+                        .unwrap()
+                        .is_none()
+                );
+            }
+            passed += 1;
+        }
+        assert_eq!(passed, expected, "{partition}");
+    }
+}

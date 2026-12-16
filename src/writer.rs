@@ -2,7 +2,8 @@ use std::{io, num::NonZeroUsize};
 
 use iri_rfc3987::Iri;
 use rdf_structural_model::{
-    BlankNodeId, GraphName, Literal, LiteralFacets, Quad, Subject, Term, Triple,
+    BlankNodeId, GraphName, LiteralFacets, LiteralMetadata, Quad, Rdf11Quad, Rdf11Term,
+    Rdf11Triple, Subject, Term, Triple,
 };
 use rdf_winnow::pn::{is_pn_chars, is_pn_chars_u};
 use tokio::io::{AsyncWrite, AsyncWriteExt};
@@ -16,7 +17,7 @@ pub enum WriteError {
     Io(#[source] io::Error),
     #[error("output exceeds the {limit}-byte record limit")]
     TooLong { limit: usize },
-    #[error("value requires RDF 1.2")]
+    #[error("value or staging method is incompatible with the configured RDF version")]
     Version,
     #[error("triple term nesting exceeds {limit}")]
     NestingLimit { limit: usize },
@@ -105,19 +106,39 @@ impl<W: AsyncWrite + Unpin> LineWriter<W> {
 
     /// Validate and encode a triple without writing to the sink.
     pub fn stage_ntriple(&mut self, triple: &Triple) -> Result<(), WriteError> {
-        self.stage(triple, &GraphName::Default, self.version == RdfVersion::V12)
+        self.stage(
+            &GraphName::Default,
+            self.version == RdfVersion::V12,
+            |encoder| encoder.triple(triple, encoder.depth),
+        )
     }
 
     /// Validate and encode a quad without writing to the sink.
     pub fn stage_nquad(&mut self, quad: &Quad) -> Result<(), WriteError> {
-        self.stage(quad.triple(), quad.graph(), true)
+        self.stage(quad.graph(), true, |encoder| {
+            encoder.triple(quad.triple(), encoder.depth)
+        })
+    }
+
+    /// Stage a native RDF 1.1 triple. Requires an RDF 1.1 configuration.
+    pub fn stage_rdf11_ntriple(&mut self, triple: &Rdf11Triple) -> Result<(), WriteError> {
+        self.stage(&GraphName::Default, false, |encoder| {
+            encoder.rdf11_triple(triple)
+        })
+    }
+
+    /// Stage a native RDF 1.1 quad. Requires an RDF 1.1 configuration.
+    pub fn stage_rdf11_nquad(&mut self, quad: &Rdf11Quad) -> Result<(), WriteError> {
+        self.stage(quad.graph(), true, |encoder| {
+            encoder.rdf11_triple(quad.triple())
+        })
     }
 
     fn stage(
         &mut self,
-        triple: &Triple,
         graph: &GraphName,
         escape_tabs: bool,
+        encode: impl FnOnce(&mut Encoder<'_>) -> Result<(), WriteError>,
     ) -> Result<(), WriteError> {
         self.check_stage()?;
         let mut encoder = Encoder {
@@ -128,7 +149,7 @@ impl<W: AsyncWrite + Unpin> LineWriter<W> {
             depth: self.depth,
             blank_node_scope: self.blank_node_scope.as_ref(),
         };
-        if let Err(error) = encoder.record(triple, graph) {
+        if let Err(error) = encode(&mut encoder).and_then(|()| encoder.finish_record(graph)) {
             self.record.clear();
             return Err(error);
         }
@@ -250,8 +271,7 @@ impl Encoder<'_> {
         Ok(())
     }
 
-    fn record(&mut self, triple: &Triple, graph: &GraphName) -> Result<(), WriteError> {
-        self.triple(triple, self.depth)?;
+    fn finish_record(&mut self, graph: &GraphName) -> Result<(), WriteError> {
         match graph {
             GraphName::Default => {}
             GraphName::Iri(iri) => {
@@ -270,18 +290,11 @@ impl Encoder<'_> {
     fn triple(&mut self, mut triple: &Triple, mut remaining: usize) -> Result<(), WriteError> {
         let mut opened = 0_usize;
         loop {
-            match triple.subject() {
-                Subject::Iri(iri) => self.iri(iri.as_str())?,
-                Subject::BlankNode(blank) => self.blank(blank)?,
-                Subject::Extension(never) => match *never {},
-            }
-            self.append(b" ")?;
-            self.iri(triple.predicate().as_str())?;
-            self.append(b" ")?;
+            self.head(triple.subject(), triple.predicate())?;
             match triple.object() {
                 Term::Iri(iri) => self.iri(iri.as_str())?,
                 Term::BlankNode(blank) => self.blank(blank)?,
-                Term::Literal(literal) => self.literal(literal)?,
+                Term::Literal(literal) => self.literal(literal.lexical(), literal.metadata())?,
                 Term::Triple(inner) => {
                     if self.version == RdfVersion::V11 {
                         return Err(WriteError::Version);
@@ -301,6 +314,29 @@ impl Encoder<'_> {
             }
             return Ok(());
         }
+    }
+
+    fn rdf11_triple(&mut self, triple: &Rdf11Triple) -> Result<(), WriteError> {
+        if self.version != RdfVersion::V11 {
+            return Err(WriteError::Version);
+        }
+        self.head(triple.subject(), triple.predicate())?;
+        match triple.object() {
+            Rdf11Term::Iri(iri) => self.iri(iri.as_str()),
+            Rdf11Term::BlankNode(blank) => self.blank(blank),
+            Rdf11Term::Literal(literal) => self.literal(literal.lexical(), literal.metadata()),
+        }
+    }
+
+    fn head(&mut self, subject: &Subject, predicate: &Iri<String>) -> Result<(), WriteError> {
+        match subject {
+            Subject::Iri(iri) => self.iri(iri.as_str())?,
+            Subject::BlankNode(blank) => self.blank(blank)?,
+            Subject::Extension(never) => match *never {},
+        }
+        self.append(b" ")?;
+        self.iri(predicate.as_str())?;
+        self.append(b" ")
     }
 
     // The caller supplies a BMP character covered by the RDF 1.2 literal rules.
@@ -327,9 +363,9 @@ impl Encoder<'_> {
         Ok(())
     }
 
-    fn literal(&mut self, literal: &Literal) -> Result<(), WriteError> {
+    fn literal(&mut self, lexical: &str, metadata: &LiteralMetadata) -> Result<(), WriteError> {
         self.append(b"\"")?;
-        for ch in literal.lexical().chars() {
+        for ch in lexical.chars() {
             match ch {
                 '"' => self.append(b"\\\"")?,
                 '\\' => self.append(b"\\\\")?,
@@ -352,7 +388,6 @@ impl Encoder<'_> {
             }
         }
         self.append(b"\"")?;
-        let metadata = literal.metadata();
         match metadata.facets() {
             LiteralFacets::None => {
                 if metadata.datatype().as_str() == "http://www.w3.org/2001/XMLSchema#string" {

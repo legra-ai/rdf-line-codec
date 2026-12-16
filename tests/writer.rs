@@ -299,3 +299,80 @@ async fn writes_rdf12_version_announcements_as_bounded_records() {
         assert!(legacy.into_inner().unwrap().is_empty());
     }
 }
+
+#[tokio::test]
+async fn native_rdf11_writer_preserves_opaque_datatype_over_resumed_flush() {
+    let (mut sink, source) = duplex(3);
+    let syntax = syntax(RdfVersion::V11);
+    let line =
+        b"<urn:s> <urn:p> \"a\tb\"^^<http://www.w3.org/1999/02/22-rdf-syntax-ns#dirLangString> .\n";
+    let triple = syntax
+        .parse_rdf11_ntriple(&line[..line.len() - 1])
+        .unwrap()
+        .unwrap();
+    let mut writer = LineWriter::new(source, RdfVersion::V11, limit(line.len()), 0);
+    writer.stage_rdf11_ntriple(&triple).unwrap();
+    {
+        let mut flush = std::pin::pin!(writer.flush());
+        poll_fn(|cx| {
+            assert!(flush.as_mut().poll(cx).is_pending());
+            Poll::Ready(())
+        })
+        .await;
+    }
+    assert!(matches!(
+        writer.stage_rdf11_ntriple(&triple),
+        Err(WriteError::PendingRecord)
+    ));
+    let mut output = vec![0; line.len()];
+    let (flushed, read) = tokio::join!(writer.flush(), sink.read_exact(&mut output));
+    flushed.unwrap();
+    read.unwrap();
+    assert_eq!(output, line);
+    assert_eq!(
+        syntax
+            .parse_rdf11_ntriple(&output[..output.len() - 1])
+            .unwrap(),
+        Some(triple),
+    );
+}
+
+#[tokio::test]
+async fn native_rdf11_quad_writer_checks_version_limits_and_graph_identity() {
+    let line = b"_:g <urn:p> \"a\\tb\"^^<http://www.w3.org/1999/02/22-rdf-syntax-ns#dirLangString> _:g .\n";
+    let syntax = syntax(RdfVersion::V11);
+    let quad = syntax
+        .parse_rdf11_nquad(&line[..line.len() - 1])
+        .unwrap()
+        .unwrap();
+    let scope = Iri::parse_owned("urn:doc".into()).unwrap();
+    let mut writer = LineWriter::preserving_blank_node_labels(
+        Vec::new(),
+        RdfVersion::V11,
+        limit(line.len()),
+        0,
+        scope.clone(),
+    );
+    writer.stage_rdf11_nquad(&quad).unwrap();
+    writer.flush().await.unwrap();
+    assert_eq!(writer.into_inner().unwrap(), line);
+
+    let mut short = LineWriter::preserving_blank_node_labels(
+        Vec::new(),
+        RdfVersion::V11,
+        limit(line.len() - 1),
+        0,
+        scope,
+    );
+    assert!(matches!(
+        short.stage_rdf11_nquad(&quad),
+        Err(WriteError::TooLong { .. })
+    ));
+    assert!(short.into_inner().unwrap().is_empty());
+    let mut wrong = LineWriter::new(Vec::new(), RdfVersion::V12, limit(line.len()), 0);
+    assert!(matches!(
+        wrong.stage_rdf11_nquad(&quad),
+        Err(WriteError::Version)
+    ));
+    assert!(wrong.into_inner().unwrap().is_empty());
+}

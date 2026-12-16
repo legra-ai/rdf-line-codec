@@ -26,7 +26,10 @@ are removed.
 `LineWriter` stages one bounded record at a time and flushes it through
 Tokio. A cancelled flush can be resumed on the same writer. Blank-node labels
 are generated from scoped identities without a dataset-sized map. The reader
-recognizes RDF 1.2 version announcements as document hints.
+recognizes RDF 1.2 version announcements as document hints. RDF 1.2 writers
+can stage an explicit announcement using `stage_version_announcement`.
+The announcement follows the same byte limit and resumable flush contract
+as triples and quads. The hint leaves the configured grammar unchanged.
 
 The [pinned W3C syntax suites](tests/fixtures/w3c/README.md) cover 213 N-Triples
 and N-Quads cases across RDF 1.1 and RDF 1.2. The writer also round-trips all

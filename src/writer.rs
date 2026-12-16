@@ -7,7 +7,7 @@ use rdf_structural_model::{
 use rdf_winnow::pn::{is_pn_chars, is_pn_chars_u};
 use tokio::io::{AsyncWrite, AsyncWriteExt};
 
-use crate::RdfVersion;
+use crate::{RdfVersion, VersionAnnouncement};
 
 /// A record validation or output failure.
 #[derive(Debug, thiserror::Error)]
@@ -77,6 +77,32 @@ impl<W: AsyncWrite + Unpin> LineWriter<W> {
         writer
     }
 
+    /// Stage one RDF 1.2 VERSION directive, including its newline.
+    ///
+    /// The hint is caller-selected and leaves the configured writer grammar
+    /// unchanged. Flush it before staging the next record. RDF 1.1 writers
+    /// reject all directives, including the 1.1 hint.
+    pub fn stage_version_announcement(
+        &mut self,
+        announcement: VersionAnnouncement,
+    ) -> Result<(), WriteError> {
+        self.check_stage()?;
+        if self.version != RdfVersion::V12 {
+            return Err(WriteError::Version);
+        }
+        let bytes = match announcement {
+            VersionAnnouncement::V11 => b"VERSION \"1.1\"\n".as_slice(),
+            VersionAnnouncement::V12Basic => b"VERSION \"1.2-basic\"\n".as_slice(),
+            VersionAnnouncement::V12 => b"VERSION \"1.2\"\n".as_slice(),
+        };
+        if bytes.len() > self.limit {
+            return Err(WriteError::TooLong { limit: self.limit });
+        }
+        self.record.reserve_exact(bytes.len());
+        self.record.extend_from_slice(bytes);
+        Ok(())
+    }
+
     /// Validate and encode a triple without writing to the sink.
     pub fn stage_ntriple(&mut self, triple: &Triple) -> Result<(), WriteError> {
         self.stage(triple, &GraphName::Default, self.version == RdfVersion::V12)
@@ -93,12 +119,7 @@ impl<W: AsyncWrite + Unpin> LineWriter<W> {
         graph: &GraphName,
         escape_tabs: bool,
     ) -> Result<(), WriteError> {
-        if self.stopped {
-            return Err(WriteError::Stopped);
-        }
-        if !self.record.is_empty() {
-            return Err(WriteError::PendingRecord);
-        }
+        self.check_stage()?;
         let mut encoder = Encoder {
             output: &mut self.record,
             escape_tabs,
@@ -110,6 +131,16 @@ impl<W: AsyncWrite + Unpin> LineWriter<W> {
         if let Err(error) = encoder.record(triple, graph) {
             self.record.clear();
             return Err(error);
+        }
+        Ok(())
+    }
+
+    fn check_stage(&self) -> Result<(), WriteError> {
+        if self.stopped {
+            return Err(WriteError::Stopped);
+        }
+        if !self.record.is_empty() {
+            return Err(WriteError::PendingRecord);
         }
         Ok(())
     }

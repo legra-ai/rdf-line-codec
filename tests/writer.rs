@@ -254,3 +254,48 @@ async fn nquads_and_rdf12_ntriples_keep_escaped_tabs() {
         assert_eq!(writer.into_inner().unwrap(), expected);
     }
 }
+
+#[tokio::test]
+async fn writes_rdf12_version_announcements_as_bounded_records() {
+    use rdf_line_codec::VersionAnnouncement;
+
+    let syntax = syntax(RdfVersion::V12);
+    for (hint, line) in [
+        (VersionAnnouncement::V11, b"VERSION \"1.1\"\n".as_slice()),
+        (
+            VersionAnnouncement::V12Basic,
+            b"VERSION \"1.2-basic\"\n".as_slice(),
+        ),
+        (VersionAnnouncement::V12, b"VERSION \"1.2\"\n".as_slice()),
+    ] {
+        let mut exact = LineWriter::new(Vec::new(), RdfVersion::V12, limit(line.len()), 0);
+        exact.stage_version_announcement(hint).unwrap();
+        assert!(matches!(
+            exact.stage_version_announcement(hint),
+            Err(WriteError::PendingRecord)
+        ));
+        exact.flush().await.unwrap();
+        let written = exact.into_inner().unwrap();
+        assert_eq!(written, line);
+        assert_eq!(
+            syntax
+                .parse_version_announcement(&written[..written.len() - 1])
+                .unwrap(),
+            Some(hint)
+        );
+
+        let mut short = LineWriter::new(Vec::new(), RdfVersion::V12, limit(line.len() - 1), 0);
+        assert!(matches!(
+            short.stage_version_announcement(hint),
+            Err(WriteError::TooLong { limit }) if limit + 1 == line.len()
+        ));
+        assert!(short.into_inner().unwrap().is_empty());
+
+        let mut legacy = LineWriter::new(Vec::new(), RdfVersion::V11, limit(line.len()), 0);
+        assert!(matches!(
+            legacy.stage_version_announcement(hint),
+            Err(WriteError::Version)
+        ));
+        assert!(legacy.into_inner().unwrap().is_empty());
+    }
+}

@@ -40,9 +40,9 @@ changed in RDF 1.2. Stage native triples and quads with
 staging another record. The original reader and writer methods accept
 RDF 1.2 structural values in both grammar modes.
 
-The [pinned W3C syntax suites](tests/fixtures/w3c/README.md) cover 213 N-Triples
+The [pinned W3C syntax suites](tests/fixtures/w3c/README.md) cover 222 N-Triples
 and N-Quads cases across RDF 1.1 and RDF 1.2. The writer also round-trips all
-108 positive documents under a per-document blank-node renaming. The
+109 positive documents under a per-document blank-node renaming. The
 native RDF 1.1 reader and writer also round-trip all 94 positive RDF 1.1
 documents with source blank-node labels preserved. All 82 entries in the pinned RDF 1.2 canonical N-Triples and N-Quads
 manifests match their expected output byte for byte. These tests include

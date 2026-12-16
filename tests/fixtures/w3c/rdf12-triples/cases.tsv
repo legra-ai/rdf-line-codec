@@ -5,6 +5,7 @@ Positive	ntriples12-bnode-1.nt
 Positive	ntriples12-nested-1.nt
 Positive	ntriples-langdir-1.nt
 Positive	ntriples-langdir-2.nt
+Positive	ntriples-version-1.nt
 Negative	ntriples12-bad-syntax-01.nt
 Negative	ntriples12-bad-syntax-02.nt
 Negative	ntriples12-bad-syntax-03.nt
@@ -27,3 +28,7 @@ Negative	ntriples-langdir-bad-2.nt
 Negative	ntriples-langdir-bad-3.nt
 Negative	ntriples-langdir-bad-4.nt
 Negative	ntriples-langdir-bad-5.nt
+Negative	ntriples-version-bad-1.nt
+Negative	ntriples-version-bad-2.nt
+Negative	ntriples-version-bad-3.nt
+Negative	ntriples-version-bad-4.nt

@@ -28,8 +28,8 @@ async fn pinned_w3c_syntax_manifests() {
     for (partition, version, quads, expected_count) in [
         ("rdf11-triples", RdfVersion::V11, false, 70),
         ("rdf11-quads", RdfVersion::V11, true, 87),
-        ("rdf12-triples", RdfVersion::V12, false, 29),
-        ("rdf12-quads", RdfVersion::V12, true, 27),
+        ("rdf12-triples", RdfVersion::V12, false, 34),
+        ("rdf12-quads", RdfVersion::V12, true, 31),
     ] {
         let directory = root.join(partition);
         assert!(directory.join("manifest.ttl").is_file(), "{partition}");
@@ -150,7 +150,7 @@ async fn positive_w3c_documents_round_trip_through_writer() {
             passed += 1;
         }
     }
-    assert_eq!(passed, 108);
+    assert_eq!(passed, 109);
     println!("{passed} positive round trips");
 }
 

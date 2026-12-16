@@ -23,7 +23,10 @@ fn object(syntax: &LineSyntax, record: &str) -> Rdf11Term {
 }
 
 fn triple(syntax: &LineSyntax, record: &str) -> Rdf11Triple {
-    syntax.parse_rdf11_ntriple(record.as_bytes()).unwrap().unwrap()
+    syntax
+        .parse_rdf11_ntriple(record.as_bytes())
+        .unwrap()
+        .unwrap()
 }
 
 #[test]

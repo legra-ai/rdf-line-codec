@@ -458,7 +458,7 @@ checksum = "9a9a77e61cd9f37af08f952c1c072081563e129c0949ac4ede30f9e8b6b4b74f"
 
 [[package]]
 name = "rdf-line-codec"
-version = "0.0.13"
+version = "0.0.14"
 dependencies = [
  "iri-rfc3987",
  "memchr",

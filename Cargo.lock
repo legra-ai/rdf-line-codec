@@ -448,6 +448,7 @@ name = "rdf-line-codec"
 version = "0.0.12"
 dependencies = [
  "iri-rfc3987",
+ "memchr",
  "nquads-syntax",
  "oxrdf",
  "oxttl",
@@ -506,10 +507,11 @@ dependencies = [
 
 [[package]]
 name = "rdf-winnow"
-version = "0.1.2"
+version = "0.1.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a21184bf01044d39868055cfe869e0f865f4266acacb3239093309630ef52c0d"
+checksum = "51bfa88dd9653faf24cee9f6d6387895801d8e418f70df9743247addd7262327"
 dependencies = [
+ "memchr",
  "rhusky",
  "winnow",
 ]

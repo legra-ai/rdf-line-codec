@@ -1,12 +1,14 @@
 use iri_rfc3987::Iri;
 use rdf_structural_model::{
-    BaseDirection, BlankNodeId, GraphName, LanguageTag, Literal, Quad, Rdf11Literal, Rdf11Quad,
-    Rdf11Term, Rdf11Triple, Subject, Term, Triple,
+    BaseDirection, BlankNodeId, GraphName, LanguageTag, Quad, Rdf11Quad, Rdf11Term, Rdf11Triple,
+    Subject, Term, Triple,
 };
 use rdf_winnow::{Input, LangDirection, blank_node_label, iri_ref, lang_tag, string_literal_quote};
 use tokio::io::AsyncRead;
 use winnow::stream::StreamIsPartial;
 
+use crate::decode::decode;
+use crate::literal_parts::LiteralParts;
 use crate::{RecordError, RecordReader};
 
 /// Select the RDF grammar accepted by the reader.
@@ -289,39 +291,6 @@ impl LineSyntax {
     }
 }
 
-enum LiteralParts {
-    String(String),
-    Typed(String, Iri<String>),
-    Language(String, LanguageTag),
-    Directional(String, LanguageTag, BaseDirection),
-}
-
-impl LiteralParts {
-    fn into_rdf11(self) -> Result<Rdf11Literal, LineError> {
-        match self {
-            Self::String(value) => Ok(Rdf11Literal::string(value)),
-            Self::Typed(value, datatype) => {
-                Rdf11Literal::typed(value, datatype).map_err(|_| LineError::Syntax)
-            }
-            Self::Language(value, language) => Ok(Rdf11Literal::language_tagged(value, language)),
-            Self::Directional(..) => Err(LineError::Syntax),
-        }
-    }
-
-    fn into_rdf12(self) -> Result<Literal, LineError> {
-        match self {
-            Self::String(value) => Ok(Literal::string(value)),
-            Self::Typed(value, datatype) => {
-                Literal::typed(value, datatype).map_err(|_| LineError::Syntax)
-            }
-            Self::Language(value, language) => Ok(Literal::language_tagged(value, language)),
-            Self::Directional(value, language, direction) => {
-                Ok(Literal::directional(value, language, direction))
-            }
-        }
-    }
-}
-
 async fn next_value<R: AsyncRead + Unpin, T>(
     reader: &mut RecordReader<R>,
     parse: impl Fn(&[u8]) -> Result<Option<T>, LineError>,
@@ -343,9 +312,11 @@ fn utf8(bytes: &[u8]) -> Result<&str, LineError> {
     std::str::from_utf8(bytes).map_err(|_| LineError::Syntax)
 }
 
+// UTF-8 is checked once per term as each one is decoded; the bytes
+// between terms are ASCII delimiters or whitespace, and a comment is
+// checked when it is skipped.
 fn record_input(record: &[u8]) -> Result<Input<'_>, LineError> {
-    utf8(record)?;
-    if record.contains(&b'\n') || record.contains(&b'\r') {
+    if memchr::memchr2(b'\n', b'\r', record).is_some() {
         return Err(LineError::Syntax);
     }
     let mut input = complete(record);
@@ -360,7 +331,7 @@ fn complete(bytes: &[u8]) -> Input<'_> {
 }
 
 fn ignored(input: &Input<'_>) -> bool {
-    input.is_empty() || input.first() == Some(&b'#')
+    input.is_empty() || (input.first() == Some(&b'#') && std::str::from_utf8(input).is_ok())
 }
 
 fn space(input: &mut Input<'_>) {
@@ -392,41 +363,4 @@ fn finish(input: &mut Input<'_>) -> Result<(), LineError> {
 fn iri(input: &mut Input<'_>) -> Result<Iri<String>, LineError> {
     let body = iri_ref(input).map_err(|_| LineError::Syntax)?;
     Iri::parse_owned(decode(body, false)?).map_err(|_| LineError::Syntax)
-}
-
-fn decode(mut bytes: &[u8], literal: bool) -> Result<String, LineError> {
-    let mut output = String::with_capacity(bytes.len());
-    while let Some(index) = bytes.iter().position(|&b| b == b'\\') {
-        output.push_str(utf8(&bytes[..index])?);
-        let escape = *bytes.get(index + 1).ok_or(LineError::Syntax)?;
-        bytes = &bytes[index + 2..];
-        let width = match escape {
-            b'u' => 4,
-            b'U' => 8,
-            other if literal => {
-                output.push(match other {
-                    b't' => '\t',
-                    b'b' => '\u{8}',
-                    b'n' => '\n',
-                    b'r' => '\r',
-                    b'f' => '\u{c}',
-                    b'"' => '"',
-                    39 => char::from(39),
-                    b'\\' => '\\',
-                    _ => return Err(LineError::Syntax),
-                });
-                continue;
-            }
-            _ => return Err(LineError::Syntax),
-        };
-        let digits = bytes.get(..width).ok_or(LineError::Syntax)?;
-        if !digits.iter().all(u8::is_ascii_hexdigit) {
-            return Err(LineError::Syntax);
-        }
-        let code = u32::from_str_radix(utf8(digits)?, 16).map_err(|_| LineError::Syntax)?;
-        output.push(char::from_u32(code).ok_or(LineError::Syntax)?);
-        bytes = &bytes[width..];
-    }
-    output.push_str(utf8(bytes)?);
-    Ok(output)
 }

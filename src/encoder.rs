@@ -5,7 +5,7 @@ use rdf_structural_model::{
     BlankNodeId, GraphName, LiteralFacets, LiteralMetadata, Rdf11Term, Rdf11Triple, Subject, Term,
     Triple,
 };
-use rdf_winnow::pn::{is_pn_chars, is_pn_chars_u};
+use rdf_winnow::is_blank_node_label;
 
 use crate::record_buffer::RecordBuffer;
 use crate::{RdfVersion, WriteError};
@@ -46,13 +46,7 @@ impl Encoder<'_> {
                 return Err(WriteError::BlankNodeScope);
             }
             let label = blank.label();
-            let mut chars = label.chars();
-            if !chars
-                .next()
-                .is_some_and(|ch| is_pn_chars_u(ch) || ch.is_ascii_digit())
-                || label.ends_with('.')
-                || !chars.all(|ch| ch == '.' || is_pn_chars(ch))
-            {
+            if !is_blank_node_label(label) {
                 return Err(WriteError::BlankNodeLabel);
             }
             self.append(b"_:")?;

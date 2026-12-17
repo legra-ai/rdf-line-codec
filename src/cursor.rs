@@ -92,7 +92,8 @@ impl<'a, 'm> RecordCursor<'a, 'm> {
 
     /// The decoded body of a double-quoted string.
     pub(crate) fn string(&mut self) -> Result<&'a str, LineError> {
-        self.delimited(|bytes| Delimited::short_string(bytes, b'"'))?.unescape(true)
+        self.delimited(|bytes| Delimited::short_string(bytes, b'"'))?
+            .unescape(true)
     }
 
     pub(crate) fn lang(&mut self) -> Result<LangSuffix<'a>, LineError> {

@@ -11,6 +11,16 @@ or pulls the next triple or quad asynchronously. It returns
 version, and a triple-term nesting limit. N-Quads preserves blank-node graph
 names. A stream error terminates that reader.
 
+`LineReader` is the fast path. It pairs a `RecordReader` with a
+`LineSyntax` and lends each triple or quad as borrowed `&str` model values
+(`next_ntriple`, `next_nquad`, `next_rdf11_ntriple`, `next_rdf11_nquad`),
+valid until the next pull. Each record is checked for UTF-8 once and
+unescaped in place, IRIs and strings are delimited by `memchr` and then
+validated, and an IRI that shares the scheme and authority of a recent one
+is validated from its path on. Nothing is allocated per statement. The
+`parse_*_in_place` methods lend from a caller's mutable record the same way;
+the owned `parse_*` and `LineSyntax::next_*` methods copy the lent value.
+
 Nesting follows the caller's configured budget, including depths above 32.
 The parser uses an explicit frame stack bounded by that budget; the writer
 walks nested object terms without recursive calls. A value beyond the budget
@@ -54,6 +64,25 @@ whitespace around literal suffixes and an explicit single-scope writer mode
 that preserves valid source blank-node labels. RDF 1.1 N-Triples writes literal tabs directly under the canonical
 literal rules. The default writer can encode identities from multiple scopes. Neither label policy performs dataset
 canonicalization.
+
+## Performance
+
+`cargo bench --bench comparison` reads and writes a generated 200,000-statement
+corpus with this crate and with oxttl, rio and sophia; the scheduled
+competitor-watch workflow runs it on a hosted runner. Instructions retired
+per read of the corpus (macOS, `BENCH_SUBJECT`, net of setup):
+
+| Reader | N-Triples | N-Quads |
+| --- | ---: | ---: |
+| `LineReader`, RDF 1.2 values | 716 M | 827 M |
+| `LineReader`, RDF 1.1 values | 607 M | 689 M |
+| owned `LineSyntax::next_*` | 1,261 M | 1,500 M |
+| sophia | 946 M | 1,057 M |
+| oxttl | 1,766 M | 1,983 M |
+| rio | 2,491 M | 2,810 M |
+
+The lending reader holds one record and 1 KiB of read-ahead; its peak heap
+stays under 0.1 MiB, while sophia's reaches 0.8 MiB.
 
 ## Standards and conformance targets
 

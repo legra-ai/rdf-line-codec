@@ -1,0 +1,131 @@
+//! The term grammar shared by both line formats, over a record cursor.
+
+use iri_rfc3987::Iri;
+use rdf_structural_model::{
+    BaseDirection, BlankNodeId, GraphName, LanguageTag, Rdf11Term, Rdf11Triple, Subject, Term,
+    Triple,
+};
+use rdf_winnow::LangDirection;
+
+use crate::cursor::RecordCursor;
+use crate::literal_parts::LiteralParts;
+use crate::{LineError, LineSyntax, RdfVersion};
+
+impl LineSyntax {
+    pub(crate) fn triple<'a>(
+        &'a self,
+        input: &mut RecordCursor<'a, '_>,
+    ) -> Result<Triple<&'a str>, LineError> {
+        // RDF 1.2 triple terms can nest only in object position. Retain the
+        // unfinished subject/predicate pairs in a caller-bounded frame stack,
+        // rather than consuming a Rust call frame for every nested term.
+        let mut parents = Vec::new();
+        loop {
+            let (subject, predicate) = self.head(input)?;
+            if input.starts_with(b"<<(") && self.version == RdfVersion::V12 {
+                if parents.len() == self.depth {
+                    return Err(LineError::NestingLimit { limit: self.depth });
+                }
+                input.take_prefix(b"<<(")?;
+                input.space();
+                // bounded: at most the caller's nesting depth.
+                parents.push((subject, predicate));
+                continue;
+            }
+            let object = match input.first() {
+                Some(b'_') => Term::BlankNode(self.blank(input)?),
+                Some(b'"') => {
+                    Term::Literal(self.literal_parts(input)?.into_rdf12(&self.datatypes)?)
+                }
+                _ => Term::Iri(input.iri()?),
+            };
+            let mut triple = Triple::new(subject, predicate, object);
+            input.space();
+            while let Some((subject, predicate)) = parents.pop() {
+                input.take_prefix(b")>>")?;
+                triple = Triple::new(subject, predicate, Term::triple(triple));
+                input.space();
+            }
+            return Ok(triple);
+        }
+    }
+
+    pub(crate) fn rdf11_triple<'a>(
+        &'a self,
+        input: &mut RecordCursor<'a, '_>,
+    ) -> Result<Rdf11Triple<&'a str>, LineError> {
+        let (subject, predicate) = self.head(input)?;
+        let object = match input.first() {
+            Some(b'_') => Rdf11Term::BlankNode(self.blank(input)?),
+            Some(b'"') => {
+                Rdf11Term::Literal(self.literal_parts(input)?.into_rdf11(&self.datatypes)?)
+            }
+            _ => Rdf11Term::Iri(input.iri()?),
+        };
+        input.space();
+        Ok(Rdf11Triple::new(subject, predicate, object))
+    }
+
+    pub(crate) fn graph<'a>(
+        &'a self,
+        input: &mut RecordCursor<'a, '_>,
+    ) -> Result<GraphName<&'a str>, LineError> {
+        match input.first() {
+            Some(b'.') => Ok(GraphName::Default),
+            Some(b'_') => Ok(GraphName::BlankNode(self.blank(input)?)),
+            _ => Ok(GraphName::Iri(input.iri()?)),
+        }
+    }
+
+    fn head<'a>(
+        &'a self,
+        input: &mut RecordCursor<'a, '_>,
+    ) -> Result<(Subject<&'a str>, Iri<&'a str>), LineError> {
+        let subject = if input.first() == Some(b'_') {
+            Subject::BlankNode(self.blank(input)?)
+        } else {
+            Subject::Iri(input.iri()?)
+        };
+        input.space();
+        let predicate = input.iri()?;
+        input.space();
+        Ok((subject, predicate))
+    }
+
+    fn blank<'a>(
+        &'a self,
+        input: &mut RecordCursor<'a, '_>,
+    ) -> Result<BlankNodeId<&'a str>, LineError> {
+        BlankNodeId::try_new(self.scope.borrow(), input.blank_label()?)
+            .map_err(|_| LineError::Syntax)
+    }
+
+    fn literal_parts<'a>(
+        &'a self,
+        input: &mut RecordCursor<'a, '_>,
+    ) -> Result<LiteralParts<'a>, LineError> {
+        let value = input.string()?;
+        if self.version == RdfVersion::V12 {
+            input.space();
+        }
+        if input.starts_with(b"^^") {
+            input.take_prefix(b"^^")?;
+            if self.version == RdfVersion::V12 {
+                input.space();
+            }
+            return Ok(LiteralParts::Typed(value, input.iri()?));
+        }
+        if input.first() != Some(b'@') {
+            return Ok(LiteralParts::String(value));
+        }
+        let suffix = input.lang()?;
+        let language = LanguageTag::try_new(suffix.tag).map_err(|_| LineError::Syntax)?;
+        let direction = match suffix.direction {
+            None => return Ok(LiteralParts::Language(value, language)),
+            Some(_) if self.version == RdfVersion::V11 => return Err(LineError::Syntax),
+            Some(LangDirection::Ltr) => BaseDirection::Ltr,
+            Some(LangDirection::Rtl) => BaseDirection::Rtl,
+        };
+        Ok(LiteralParts::Directional(value, language, direction))
+    }
+}

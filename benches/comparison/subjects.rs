@@ -60,10 +60,12 @@ impl Operation {
 /// The implementation under measurement.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Library {
-    /// rdf-line-codec through its RDF 1.2 structural-model API.
+    /// rdf-line-codec lending RDF 1.2 statements from its read buffer.
     Ours,
-    /// rdf-line-codec through its native RDF 1.1 API.
+    /// rdf-line-codec lending native RDF 1.1 statements.
     OursRdf11,
+    /// rdf-line-codec returning owned RDF 1.2 statements.
+    OursOwned,
     Oxttl,
     Rio,
     Sophia,
@@ -71,9 +73,10 @@ pub enum Library {
 }
 
 impl Library {
-    const ALL: [Self; 6] = [
+    const ALL: [Self; 7] = [
         Self::Ours,
         Self::OursRdf11,
+        Self::OursOwned,
         Self::Oxttl,
         Self::Rio,
         Self::Sophia,
@@ -84,6 +87,7 @@ impl Library {
         match self {
             Self::Ours => "rdf-line-codec",
             Self::OursRdf11 => "rdf-line-codec rdf11",
+            Self::OursOwned => "rdf-line-codec owned",
             Self::Oxttl => "oxttl",
             Self::Rio => "rio_turtle",
             Self::Sophia => "sophia_turtle",
@@ -93,14 +97,19 @@ impl Library {
 
     pub fn side(self) -> &'static str {
         match self {
-            Self::Ours | Self::OursRdf11 => "ours",
+            Self::Ours | Self::OursRdf11 | Self::OursOwned => "ours",
             _ => "competitor",
         }
     }
 
-    /// nquads-syntax is an N-Quads reader only.
+    /// nquads-syntax is an N-Quads reader only; the owned and lent
+    /// statements of this crate share one writer.
     fn supports(self, operation: Operation) -> bool {
-        self != Self::NquadsSyntax || operation == Operation::Read(Format::NQuads)
+        match self {
+            Self::NquadsSyntax => operation == Operation::Read(Format::NQuads),
+            Self::OursOwned => matches!(operation, Operation::Read(_)),
+            _ => true,
+        }
     }
 }
 
@@ -151,7 +160,9 @@ impl Subject {
             Library::OursRdf11 => Input::OursRdf11(Ours::new(RdfVersion::V11).rdf11_quads(text)),
             Library::Oxttl | Library::Rio => Input::Oxrdf(Oxttl::quads(text)),
             Library::Sophia => Input::Sophia(Sophia::quads(text)),
-            Library::NquadsSyntax => unreachable!("nquads-syntax does not write"),
+            Library::NquadsSyntax | Library::OursOwned => {
+                unreachable!("{} does not write", self.library.name())
+            }
         }
     }
 
@@ -167,6 +178,7 @@ impl Subject {
         match self.library {
             Library::Ours => Ours::new(RdfVersion::V12).read(format, text),
             Library::OursRdf11 => Ours::new(RdfVersion::V11).read_rdf11(format, text),
+            Library::OursOwned => Ours::new(RdfVersion::V12).read_owned(format, text),
             Library::Oxttl => Oxttl::read(format, text),
             Library::Rio => Rio::read(format, text),
             Library::Sophia => Sophia::read(format, text),

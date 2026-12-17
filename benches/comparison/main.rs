@@ -5,7 +5,8 @@
 //! Run with `cargo bench --bench comparison`. `BENCH_STATEMENTS` sets the
 //! size of the generated dataset; without `--bench`, as under `cargo test`,
 //! a small corpus runs as a smoke test. `BENCH_SUBJECT=<index>` runs only
-//! that subject repeatedly, for a profiler. `BENCH_RESULTS=<path>` also
+//! that subject repeatedly (`BENCH_REPEAT` times, default 10), for a
+//! profiler or an instruction count. `BENCH_RESULTS=<path>` also
 //! writes the measurements as TSV for `scripts/competitor_watch.py`.
 
 mod corpus;
@@ -31,7 +32,11 @@ fn main() {
         corpus.nquads().len(),
     );
     if let Some(subject) = Subject::from_env() {
-        for _ in 0..10 {
+        let repeat = std::env::var("BENCH_REPEAT")
+            .ok()
+            .and_then(|value| value.parse().ok())
+            .unwrap_or(10);
+        for _ in 0..repeat {
             subject.run(&corpus);
         }
         return;

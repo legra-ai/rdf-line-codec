@@ -8,8 +8,8 @@ repository = "https://github.com/legra-ai/rdf-line-codec"
 license = "Apache-2.0"
 
 [dependencies]
-iri-rfc3987 = "0.3.22"
-rdf-structural-model = "0.7.32"
+iri-rfc3987 = "0.3.24"
+rdf-structural-model = "0.7.33"
 rdf-winnow = "0.1.5"
 winnow = "1"
 tokio = { version = "1", features = ["io-util"] }

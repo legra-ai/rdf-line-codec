@@ -1,0 +1,123 @@
+//! A pull reader that lends each statement from its read buffer.
+
+use std::num::NonZeroUsize;
+
+use rdf_structural_model::{Quad, Rdf11Quad, Rdf11Triple, Triple};
+use tokio::io::AsyncRead;
+
+use crate::iri_anchor::IriAnchor;
+use crate::{LineError, LineSyntax, RecordError, RecordReader};
+
+/// Reads N-Triples or N-Quads statements whose text is borrowed from the
+/// read-ahead buffer: a term is never copied, and an escaped term is
+/// decoded over its own bytes. Each statement lives until the next call.
+///
+/// Memory stays bounded by the read-ahead buffer and the record limit;
+/// the source is read only when the buffered bytes hold no complete
+/// record. An I/O, limit or syntax error stops the reader.
+pub struct LineReader<R> {
+    records: RecordReader<R>,
+    syntax: LineSyntax,
+    /// Set by a syntax error, which stops the reader.
+    failed: bool,
+    anchor: IriAnchor,
+}
+
+impl<R: AsyncRead + Unpin> LineReader<R> {
+    pub fn new(source: R, limit: NonZeroUsize, syntax: LineSyntax) -> Self {
+        Self {
+            records: RecordReader::new(source, limit),
+            syntax,
+            failed: false,
+            anchor: IriAnchor::default(),
+        }
+    }
+
+    pub fn syntax(&self) -> &LineSyntax {
+        &self.syntax
+    }
+
+    /// Borrow the underlying source. Its position can include read-ahead.
+    pub fn source(&self) -> &R {
+        self.records.source()
+    }
+
+    pub async fn next_ntriple(&mut self) -> Result<Option<Triple<&str>>, LineError> {
+        if !self.advance().await? {
+            return Ok(None);
+        }
+        let record = self.records.current_record_mut();
+        self.syntax
+            .ntriple_beside(record, &mut self.anchor)
+            .inspect_err(|_| self.failed = true)
+    }
+
+    pub async fn next_nquad(&mut self) -> Result<Option<Quad<&str>>, LineError> {
+        if !self.advance().await? {
+            return Ok(None);
+        }
+        let record = self.records.current_record_mut();
+        self.syntax
+            .nquad_beside(record, &mut self.anchor)
+            .inspect_err(|_| self.failed = true)
+    }
+
+    /// Requires an RDF 1.1 configuration.
+    pub async fn next_rdf11_ntriple(&mut self) -> Result<Option<Rdf11Triple<&str>>, LineError> {
+        self.syntax.require_rdf11()?;
+        if !self.advance().await? {
+            return Ok(None);
+        }
+        let record = self.records.current_record_mut();
+        self.syntax
+            .rdf11_ntriple_beside(record, &mut self.anchor)
+            .inspect_err(|_| self.failed = true)
+    }
+
+    /// Requires an RDF 1.1 configuration.
+    pub async fn next_rdf11_nquad(&mut self) -> Result<Option<Rdf11Quad<&str>>, LineError> {
+        self.syntax.require_rdf11()?;
+        if !self.advance().await? {
+            return Ok(None);
+        }
+        let record = self.records.current_record_mut();
+        self.syntax
+            .rdf11_nquad_beside(record, &mut self.anchor)
+            .inspect_err(|_| self.failed = true)
+    }
+
+    /// Move to the next record that may hold a statement. A record that
+    /// holds none is checked through the owned parser and skipped.
+    async fn advance(&mut self) -> Result<bool, LineError> {
+        if self.failed {
+            return Err(LineError::Record(RecordError::Stopped));
+        }
+        loop {
+            let Some(record) = self
+                .records
+                .next_record_mut()
+                .await
+                .map_err(LineError::Record)?
+            else {
+                return Ok(false);
+            };
+            if Self::may_hold_statement(record) {
+                return Ok(true);
+            }
+            if let Err(error) = self.syntax.check_non_statement(record) {
+                self.failed = true;
+                return Err(error);
+            }
+        }
+    }
+
+    /// Whether a record is anything but blank, a comment or a version
+    /// announcement, judged by its first non-blank byte.
+    fn may_hold_statement(record: &[u8]) -> bool {
+        match record.iter().find(|&&byte| !matches!(byte, b' ' | b'\t')) {
+            None | Some(b'#') => false,
+            Some(b'V') => !record.trim_ascii_start().starts_with(b"VERSION"),
+            Some(_) => true,
+        }
+    }
+}

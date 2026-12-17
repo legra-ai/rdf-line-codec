@@ -6,7 +6,7 @@ use std::{
 };
 
 use iri_rfc3987::Iri;
-use rdf_line_codec::{LineSyntax, LineWriter, RdfVersion, RecordReader};
+use rdf_line_codec::{LineReader, LineSyntax, LineWriter, RdfVersion, RecordReader};
 use rdf_structural_model::{Quad, Rdf11Quad};
 
 use crate::{sink::LineCounter, subjects::Format};
@@ -60,7 +60,54 @@ impl Ours {
         )
     }
 
+    fn reader<'t>(&self, text: &'t str) -> LineReader<&'t [u8]> {
+        LineReader::new(text.as_bytes(), Self::limit(), self.syntax())
+    }
+
+    /// Statements lent from the read buffer, the counterpart of the
+    /// borrowing competitor readers.
     pub fn read(&self, format: Format, text: &str) -> usize {
+        block_on(async {
+            let mut reader = self.reader(text);
+            let mut count = 0;
+            match format {
+                Format::NTriples => {
+                    while reader.next_ntriple().await.expect("reads").is_some() {
+                        count += 1;
+                    }
+                }
+                Format::NQuads => {
+                    while reader.next_nquad().await.expect("reads").is_some() {
+                        count += 1;
+                    }
+                }
+            }
+            count
+        })
+    }
+
+    pub fn read_rdf11(&self, format: Format, text: &str) -> usize {
+        block_on(async {
+            let mut reader = self.reader(text);
+            let mut count = 0;
+            match format {
+                Format::NTriples => {
+                    while reader.next_rdf11_ntriple().await.expect("reads").is_some() {
+                        count += 1;
+                    }
+                }
+                Format::NQuads => {
+                    while reader.next_rdf11_nquad().await.expect("reads").is_some() {
+                        count += 1;
+                    }
+                }
+            }
+            count
+        })
+    }
+
+    /// Owned statements, as a caller that keeps them receives them.
+    pub fn read_owned(&self, format: Format, text: &str) -> usize {
         let syntax = self.syntax();
         block_on(async {
             let mut records = Self::records(text);
@@ -79,37 +126,6 @@ impl Ours {
                 Format::NQuads => {
                     while syntax
                         .next_nquad(&mut records)
-                        .await
-                        .expect("reads")
-                        .is_some()
-                    {
-                        count += 1;
-                    }
-                }
-            }
-            count
-        })
-    }
-
-    pub fn read_rdf11(&self, format: Format, text: &str) -> usize {
-        let syntax = self.syntax();
-        block_on(async {
-            let mut records = Self::records(text);
-            let mut count = 0;
-            match format {
-                Format::NTriples => {
-                    while syntax
-                        .next_rdf11_ntriple(&mut records)
-                        .await
-                        .expect("reads")
-                        .is_some()
-                    {
-                        count += 1;
-                    }
-                }
-                Format::NQuads => {
-                    while syntax
-                        .next_rdf11_nquad(&mut records)
                         .await
                         .expect("reads")
                         .is_some()

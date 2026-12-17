@@ -55,6 +55,11 @@ fn refuses_trailing_records_invalid_utf8_and_relative_iris() {
     for record in [
         b"<urn:s> <urn:p> <urn:o> . <urn:a> <urn:b> <urn:c> .".as_slice(),
         b"<urn:s> <urn:p> \"\xff\" .",
+        b"<urn:s\xff> <urn:p> <urn:o> .",
+        b"_:b\xff <urn:p> <urn:o> .",
+        b"<urn:s> <urn:p> \"v\"@en\xff .",
+        b"<urn:s> <urn:p> <urn:o> . # \xff",
+        b"# \xff",
         b"<relative> <urn:p> <urn:o> .",
     ] {
         assert!(syntax.parse_ntriple(record).is_err());

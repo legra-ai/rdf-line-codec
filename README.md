@@ -4,7 +4,7 @@ Streaming Rust reader and writer for N-Triples and N-Quads.
 
 The first implementation slice provides `RecordReader`, a Tokio pull reader
 shared by both formats. It accepts CR, LF, and CRLF, borrows each completed
-record, and enforces a caller-supplied byte limit plus 8 KiB of read-ahead.
+record, and enforces a caller-supplied byte limit plus 1 KiB of read-ahead.
 Dropping a pending read preserves the partial record. `LineSyntax` parses individual records
 or pulls the next triple or quad asynchronously. It returns
 `rdf-structural-model` values and takes a document blank-node scope, a grammar

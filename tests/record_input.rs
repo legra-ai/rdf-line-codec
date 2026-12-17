@@ -63,3 +63,33 @@ async fn paused_consumer_bounds_source_read_ahead() {
         input.len() - RecordReader::<&[u8]>::READ_AHEAD_BYTES
     );
 }
+
+#[tokio::test]
+async fn records_lent_from_the_buffer_and_assembled_across_refills_agree() {
+    let buffer = RecordReader::<&[u8]>::READ_AHEAD_BYTES;
+    let lines: Vec<Vec<u8>> = (0..12)
+        .map(|index| vec![b'a' + index; buffer / 3 + usize::from(index) * 37])
+        .collect();
+    let mut text = Vec::new();
+    for (index, line) in lines.iter().enumerate() {
+        text.extend_from_slice(line);
+        text.extend_from_slice(if index % 2 == 0 { b"\r\n" } else { b"\n" });
+    }
+    let mut reader = RecordReader::new(text.as_slice(), limit(buffer * 2));
+    for line in &lines {
+        assert_eq!(reader.next_record().await.unwrap(), Some(line.as_slice()));
+    }
+    assert_eq!(reader.next_record().await.unwrap(), None);
+}
+
+#[tokio::test]
+async fn crlf_split_by_a_refill_ends_one_record() {
+    let (mut writer, stream) = duplex(64);
+    let mut reader = RecordReader::new(stream, limit(8));
+    writer.write_all(b"ab\r").await.unwrap();
+    assert_eq!(reader.next_record().await.unwrap(), Some(b"ab".as_slice()));
+    writer.write_all(b"\ncd\n").await.unwrap();
+    drop(writer);
+    assert_eq!(reader.next_record().await.unwrap(), Some(b"cd".as_slice()));
+    assert_eq!(reader.next_record().await.unwrap(), None);
+}

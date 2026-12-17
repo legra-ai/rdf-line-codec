@@ -16,4 +16,19 @@ tokio = { version = "1", features = ["io-util"] }
 thiserror = "2"
 
 [dev-dependencies]
+nquads-syntax = "0.21.0"
+oxrdf = "0.3.6"
+oxttl = "0.2.6"
+rio_api = "0.8.6"
+rio_turtle = "0.8.6"
+sophia_api = "0.10.0"
+sophia_turtle = "0.10.0"
 tokio = { version = "1", features = ["macros", "rt", "io-util"] }
+
+[[bench]]
+name = "comparison"
+path = "benches/comparison/main.rs"
+harness = false
+
+[profile.bench]
+debug = "line-tables-only"

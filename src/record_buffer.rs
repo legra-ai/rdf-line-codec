@@ -53,30 +53,35 @@ impl RecordBuffer {
     /// Append `bytes`, refusing to grow the record past `limit` bytes.
     #[inline]
     pub(crate) fn extend(&mut self, bytes: &[u8], limit: usize) -> Result<(), WriteError> {
-        let end = self.len + bytes.len();
-        if end > limit {
-            return Err(WriteError::TooLong { limit });
-        }
-        if !self.is_spilled()
-            && let Some(room) = self.inline.get_mut(self.len..end)
-        {
-            room.copy_from_slice(bytes);
-            self.len = end;
-            return Ok(());
-        }
-        self.extend_spilled(bytes, limit);
+        self.grab(bytes.len(), limit)?.copy_from_slice(bytes);
         Ok(())
     }
 
+    /// Claim the next `count` bytes of the record for the caller to fill,
+    /// refusing to grow the record past `limit` bytes. One bounds check
+    /// covers every byte the caller then writes into the returned room.
+    #[inline]
+    pub(crate) fn grab(&mut self, count: usize, limit: usize) -> Result<&mut [u8], WriteError> {
+        let start = self.len;
+        let end = start + count;
+        if end > limit {
+            return Err(WriteError::TooLong { limit });
+        }
+        self.len = end;
+        if end <= Self::INLINE_BYTES && !self.is_spilled() {
+            return Ok(&mut self.inline[start..end]);
+        }
+        Ok(self.grab_spilled(start, end, limit))
+    }
+
     #[cold]
-    fn extend_spilled(&mut self, bytes: &[u8], limit: usize) {
+    fn grab_spilled(&mut self, start: usize, end: usize, limit: usize) -> &mut [u8] {
         if !self.is_spilled() {
-            let end = self.len + bytes.len();
             self.spill
                 .reserve_exact(end.max(2 * Self::INLINE_BYTES).min(limit));
-            self.spill.extend_from_slice(&self.inline[..self.len]);
+            self.spill.extend_from_slice(&self.inline[..start]);
         }
-        self.spill.extend_from_slice(bytes);
-        self.len = self.spill.len();
+        self.spill.resize(end, 0);
+        &mut self.spill[start..end]
     }
 }

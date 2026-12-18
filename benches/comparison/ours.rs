@@ -42,9 +42,12 @@ impl Ours {
         NonZeroUsize::new(Self::RECORD_BYTES).expect("nonzero limit")
     }
 
+    fn scope() -> Iri<String> {
+        Iri::parse_owned("urn:bench:document".to_owned()).expect("scope IRI")
+    }
+
     fn syntax(&self) -> LineSyntax {
-        let scope = Iri::parse_owned("urn:bench:document".to_owned()).expect("scope IRI");
-        LineSyntax::new(scope, self.version, Self::DEPTH)
+        LineSyntax::new(Self::scope(), self.version, Self::DEPTH)
     }
 
     fn records(text: &str) -> RecordReader<&[u8]> {
@@ -52,11 +55,12 @@ impl Ours {
     }
 
     fn writer(&self) -> LineWriter<LineCounter> {
-        LineWriter::new(
+        LineWriter::preserving_blank_node_labels(
             LineCounter::default(),
             self.version,
             Self::limit(),
             Self::DEPTH,
+            Self::scope(),
         )
     }
 

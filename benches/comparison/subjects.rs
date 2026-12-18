@@ -5,6 +5,7 @@ use sophia_api::{quad::Spog, term::SimpleTerm};
 
 use crate::{
     corpus::Corpus,
+    newcomers::{Oxixml, Purrdf, RdfReader},
     ours::Ours,
     rivals::{NquadsSyntax, Oxttl, Rio, Sophia},
 };
@@ -70,10 +71,13 @@ pub enum Library {
     Rio,
     Sophia,
     NquadsSyntax,
+    Oxixml,
+    RdfReader,
+    Purrdf,
 }
 
 impl Library {
-    const ALL: [Self; 7] = [
+    const ALL: [Self; 10] = [
         Self::Ours,
         Self::OursRdf11,
         Self::OursOwned,
@@ -81,6 +85,9 @@ impl Library {
         Self::Rio,
         Self::Sophia,
         Self::NquadsSyntax,
+        Self::Oxixml,
+        Self::RdfReader,
+        Self::Purrdf,
     ];
 
     pub fn name(self) -> &'static str {
@@ -92,6 +99,9 @@ impl Library {
             Self::Rio => "rio_turtle",
             Self::Sophia => "sophia_turtle",
             Self::NquadsSyntax => "nquads-syntax",
+            Self::Oxixml => "oxixml-turtle",
+            Self::RdfReader => "rdf-reader",
+            Self::Purrdf => "purrdf-rdf",
         }
     }
 
@@ -102,12 +112,15 @@ impl Library {
         }
     }
 
-    /// nquads-syntax is an N-Quads reader only; the owned and lent
-    /// statements of this crate share one writer.
+    /// nquads-syntax is an N-Quads reader only; the survey newcomers are
+    /// measured as readers; the owned and lent statements of this crate
+    /// share one writer.
     fn supports(self, operation: Operation) -> bool {
         match self {
             Self::NquadsSyntax => operation == Operation::Read(Format::NQuads),
-            Self::OursOwned => matches!(operation, Operation::Read(_)),
+            Self::OursOwned | Self::Oxixml | Self::RdfReader | Self::Purrdf => {
+                matches!(operation, Operation::Read(_))
+            }
             _ => true,
         }
     }
@@ -160,7 +173,11 @@ impl Subject {
             Library::OursRdf11 => Input::OursRdf11(Ours::new(RdfVersion::V11).rdf11_quads(text)),
             Library::Oxttl | Library::Rio => Input::Oxrdf(Oxttl::quads(text)),
             Library::Sophia => Input::Sophia(Sophia::quads(text)),
-            Library::NquadsSyntax | Library::OursOwned => {
+            Library::NquadsSyntax
+            | Library::OursOwned
+            | Library::Oxixml
+            | Library::RdfReader
+            | Library::Purrdf => {
                 unreachable!("{} does not write", self.library.name())
             }
         }
@@ -183,6 +200,9 @@ impl Subject {
             Library::Rio => Rio::read(format, text),
             Library::Sophia => Sophia::read(format, text),
             Library::NquadsSyntax => NquadsSyntax::read(text),
+            Library::Oxixml => Oxixml::read(format, text),
+            Library::RdfReader => RdfReader::read(format, text),
+            Library::Purrdf => Purrdf::read(format, text),
         }
     }
 

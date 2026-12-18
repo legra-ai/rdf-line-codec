@@ -1,6 +1,7 @@
 //! Reader and writer throughput and peak heap use against the Rust crates
 //! that read or write N-Triples and N-Quads: oxttl, rio_turtle,
-//! sophia_turtle and nquads-syntax (reader only).
+//! sophia_turtle and nquads-syntax (reader only), plus the readers
+//! oxixml-turtle, rdf-reader-ntriples/-nquads and purrdf-rdf.
 //!
 //! Run with `cargo bench --bench comparison`. `BENCH_STATEMENTS` sets the
 //! size of the generated dataset; without `--bench`, as under `cargo test`,
@@ -11,6 +12,7 @@
 
 mod corpus;
 mod measure;
+mod newcomers;
 mod ours;
 mod rio;
 mod rivals;

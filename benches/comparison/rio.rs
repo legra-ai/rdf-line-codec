@@ -9,7 +9,7 @@ use rio_api::{
 };
 use rio_turtle::{NQuadsFormatter, NQuadsParser, NTriplesFormatter, NTriplesParser, TurtleError};
 
-use crate::{sink::LineCounter, subjects::Format};
+use crate::{sink::Sink, subjects::Format};
 
 /// rio_turtle 0.8. Its model borrows, so the writer starts from owned oxrdf
 /// statements and borrows them without allocating.
@@ -23,30 +23,32 @@ impl Rio {
                 count += 1;
                 Ok::<_, TurtleError>(())
             }),
-            Format::NQuads => NQuadsParser::new(text.as_bytes()).parse_all(&mut |_| {
-                count += 1;
-                Ok::<_, TurtleError>(())
-            }),
+            Format::NQuads | Format::Cells => {
+                NQuadsParser::new(text.as_bytes()).parse_all(&mut |_| {
+                    count += 1;
+                    Ok::<_, TurtleError>(())
+                })
+            }
         }
         .expect("rio reads");
         count
     }
 
-    pub fn write(format: Format, quads: &[OxQuad]) -> usize {
+    pub fn write<W: Sink>(format: Format, quads: &[OxQuad], sink: W) -> W {
         match format {
             Format::NTriples => {
-                let mut formatter = NTriplesFormatter::new(LineCounter::default());
+                let mut formatter = NTriplesFormatter::new(sink);
                 for quad in quads {
                     formatter.format(&Self::triple(quad)).expect("rio writes");
                 }
-                formatter.finish().expect("rio finishes").lines()
+                formatter.finish().expect("rio finishes")
             }
-            Format::NQuads => {
-                let mut formatter = NQuadsFormatter::new(LineCounter::default());
+            Format::NQuads | Format::Cells => {
+                let mut formatter = NQuadsFormatter::new(sink);
                 for quad in quads {
                     formatter.format(&Self::quad(quad)).expect("rio writes");
                 }
-                formatter.finish().expect("rio finishes").lines()
+                formatter.finish().expect("rio finishes")
             }
         }
     }

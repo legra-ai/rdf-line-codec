@@ -2,6 +2,126 @@
 
 use crate::WriteError;
 
+/// Where a record is encoded to: bytes are only ever appended.
+pub(crate) trait RecordOutput {
+    /// Claim the next `count` bytes for the caller to fill, refusing to grow
+    /// the record past `limit` bytes. One bounds check covers every byte the
+    /// caller then writes into the returned room.
+    fn grab(&mut self, count: usize, limit: usize) -> Result<&mut [u8], WriteError>;
+
+    /// Keep the finished record.
+    fn finish(&mut self);
+
+    /// Drop everything that was appended for this record.
+    fn discard(&mut self);
+
+    /// Append `bytes`.
+    #[inline(always)]
+    fn extend(&mut self, bytes: &[u8], limit: usize) -> Result<(), WriteError> {
+        ShortCopy::copy(self.grab(bytes.len(), limit)?, bytes);
+        Ok(())
+    }
+
+    /// Append `prefix`, `body` and `suffix` behind one bounds check: the
+    /// constant delimiters become plain stores and the body one copy.
+    #[inline(always)]
+    fn framed(
+        &mut self,
+        prefix: &[u8],
+        body: &[u8],
+        suffix: &[u8],
+        limit: usize,
+    ) -> Result<(), WriteError> {
+        let room = self.grab(prefix.len() + body.len() + suffix.len(), limit)?;
+        let (head, rest) = room.split_at_mut(prefix.len());
+        head.copy_from_slice(prefix);
+        let (middle, tail) = rest.split_at_mut(body.len());
+        ShortCopy::copy(middle, body);
+        tail.copy_from_slice(suffix);
+        Ok(())
+    }
+}
+
+/// Copies of the few dozen bytes of an IRI or a cell value, inlined: a
+/// `memcpy` call costs more than the copy itself at that size.
+struct ShortCopy;
+
+impl ShortCopy {
+    /// Copy `from` into `into`, which has the same length.
+    #[inline(always)]
+    fn copy(into: &mut [u8], from: &[u8]) {
+        match from.len() {
+            8..=16 => Self::ends::<8>(into, from),
+            17..=32 => Self::ends::<16>(into, from),
+            33..=64 => Self::ends::<32>(into, from),
+            _ => into.copy_from_slice(from),
+        }
+    }
+
+    /// Copy the first and last `N` bytes, which together cover at most
+    /// `2 * N` bytes and may overlap.
+    #[inline(always)]
+    fn ends<const N: usize>(into: &mut [u8], from: &[u8]) {
+        let (Some(first), Some(last)) = (from.first_chunk::<N>(), from.last_chunk::<N>()) else {
+            unreachable!("the length selects the chunk size");
+        };
+        if let Some(room) = into.first_chunk_mut::<N>() {
+            *room = *first;
+        }
+        if let Some(room) = into.last_chunk_mut::<N>() {
+            *room = *last;
+        }
+    }
+}
+
+/// A record appended to the lines that a caller collects. While it is being
+/// encoded, the lines hold zeroed room past `end`.
+pub(crate) struct AppendedRecord<'a> {
+    lines: &'a mut Vec<u8>,
+    start: usize,
+    end: usize,
+}
+
+impl<'a> AppendedRecord<'a> {
+    /// Room claimed beyond the bytes that are asked for, so that an ordinary
+    /// record grows the lines once.
+    const AHEAD: usize = 192;
+
+    #[inline]
+    pub(crate) fn new(lines: &'a mut Vec<u8>) -> Self {
+        let start = lines.len();
+        Self {
+            lines,
+            start,
+            end: start,
+        }
+    }
+}
+
+impl RecordOutput for AppendedRecord<'_> {
+    #[inline(always)]
+    fn grab(&mut self, count: usize, limit: usize) -> Result<&mut [u8], WriteError> {
+        let from = self.end;
+        if count > limit - (from - self.start) {
+            return Err(WriteError::TooLong { limit });
+        }
+        self.end = from + count;
+        if self.end > self.lines.len() {
+            self.lines.resize(self.end + Self::AHEAD, 0);
+        }
+        Ok(&mut self.lines[from..self.end])
+    }
+
+    #[inline]
+    fn finish(&mut self) {
+        self.lines.truncate(self.end);
+    }
+
+    fn discard(&mut self) {
+        self.lines.truncate(self.start);
+    }
+}
+
 /// One encoded record: kept inline while it fits, so ordinary records
 /// stage without touching the heap, and moved to a heap buffer bounded by
 /// the record limit only when it grows past the inline capacity.
@@ -50,18 +170,21 @@ impl RecordBuffer {
         self.spill = Vec::new();
     }
 
-    /// Append `bytes`, refusing to grow the record past `limit` bytes.
-    #[inline]
-    pub(crate) fn extend(&mut self, bytes: &[u8], limit: usize) -> Result<(), WriteError> {
-        self.grab(bytes.len(), limit)?.copy_from_slice(bytes);
-        Ok(())
+    #[cold]
+    fn grab_spilled(&mut self, start: usize, end: usize, limit: usize) -> &mut [u8] {
+        if !self.is_spilled() {
+            self.spill
+                .reserve_exact(end.max(2 * Self::INLINE_BYTES).min(limit));
+            self.spill.extend_from_slice(&self.inline[..start]);
+        }
+        self.spill.resize(end, 0);
+        &mut self.spill[start..end]
     }
+}
 
-    /// Claim the next `count` bytes of the record for the caller to fill,
-    /// refusing to grow the record past `limit` bytes. One bounds check
-    /// covers every byte the caller then writes into the returned room.
+impl RecordOutput for RecordBuffer {
     #[inline]
-    pub(crate) fn grab(&mut self, count: usize, limit: usize) -> Result<&mut [u8], WriteError> {
+    fn grab(&mut self, count: usize, limit: usize) -> Result<&mut [u8], WriteError> {
         let start = self.len;
         let end = start + count;
         if end > limit {
@@ -74,14 +197,9 @@ impl RecordBuffer {
         Ok(self.grab_spilled(start, end, limit))
     }
 
-    #[cold]
-    fn grab_spilled(&mut self, start: usize, end: usize, limit: usize) -> &mut [u8] {
-        if !self.is_spilled() {
-            self.spill
-                .reserve_exact(end.max(2 * Self::INLINE_BYTES).min(limit));
-            self.spill.extend_from_slice(&self.inline[..start]);
-        }
-        self.spill.resize(end, 0);
-        &mut self.spill[start..end]
+    fn finish(&mut self) {}
+
+    fn discard(&mut self) {
+        self.clear();
     }
 }

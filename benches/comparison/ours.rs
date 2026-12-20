@@ -9,7 +9,7 @@ use iri_rfc3987::Iri;
 use rdf_line_codec::{LineReader, LineSyntax, LineWriter, RdfVersion, RecordReader};
 use rdf_structural_model::{Quad, Rdf11Quad};
 
-use crate::{sink::LineCounter, subjects::Format};
+use crate::{sink::Sink, subjects::Format};
 
 /// rdf-line-codec, driven through its async API by an allocation-free
 /// poll loop: the codec needs no runtime, and the in-memory sources and
@@ -20,7 +20,7 @@ pub struct Ours {
 }
 
 /// Poll `future` to completion with a no-op waker.
-fn block_on<F: Future>(future: F) -> F::Output {
+pub fn block_on<F: Future>(future: F) -> F::Output {
     let mut future = pin!(future);
     let mut context = Context::from_waker(Waker::noop());
     loop {
@@ -54,9 +54,9 @@ impl Ours {
         RecordReader::new(text.as_bytes(), Self::limit())
     }
 
-    fn writer(&self) -> LineWriter<LineCounter> {
+    fn writer<W: Sink>(&self, sink: W) -> LineWriter<W> {
         LineWriter::preserving_blank_node_labels(
-            LineCounter::default(),
+            sink,
             self.version,
             Self::limit(),
             Self::DEPTH,
@@ -80,7 +80,7 @@ impl Ours {
                         count += 1;
                     }
                 }
-                Format::NQuads => {
+                Format::NQuads | Format::Cells => {
                     while reader.next_nquad().await.expect("reads").is_some() {
                         count += 1;
                     }
@@ -100,7 +100,7 @@ impl Ours {
                         count += 1;
                     }
                 }
-                Format::NQuads => {
+                Format::NQuads | Format::Cells => {
                     while reader.next_rdf11_nquad().await.expect("reads").is_some() {
                         count += 1;
                     }
@@ -127,7 +127,7 @@ impl Ours {
                         count += 1;
                     }
                 }
-                Format::NQuads => {
+                Format::NQuads | Format::Cells => {
                     while syntax
                         .next_nquad(&mut records)
                         .await
@@ -166,33 +166,33 @@ impl Ours {
         })
     }
 
-    pub fn write(&self, format: Format, quads: &[Quad]) -> usize {
+    pub fn write<W: Sink>(&self, format: Format, quads: &[Quad], sink: W) -> W {
         block_on(async {
-            let mut writer = self.writer();
+            let mut writer = self.writer(sink);
             for quad in quads {
                 match format {
                     Format::NTriples => writer.stage_ntriple(quad.triple()),
-                    Format::NQuads => writer.stage_nquad(quad),
+                    Format::NQuads | Format::Cells => writer.stage_nquad(quad),
                 }
                 .expect("stages");
                 writer.flush().await.expect("writes");
             }
-            writer.into_inner().expect("complete").lines()
+            writer.into_inner().expect("complete")
         })
     }
 
-    pub fn write_rdf11(&self, format: Format, quads: &[Rdf11Quad]) -> usize {
+    pub fn write_rdf11<W: Sink>(&self, format: Format, quads: &[Rdf11Quad], sink: W) -> W {
         block_on(async {
-            let mut writer = self.writer();
+            let mut writer = self.writer(sink);
             for quad in quads {
                 match format {
                     Format::NTriples => writer.stage_rdf11_ntriple(quad.triple()),
-                    Format::NQuads => writer.stage_rdf11_nquad(quad),
+                    Format::NQuads | Format::Cells => writer.stage_rdf11_nquad(quad),
                 }
                 .expect("stages");
                 writer.flush().await.expect("writes");
             }
-            writer.into_inner().expect("complete").lines()
+            writer.into_inner().expect("complete")
         })
     }
 }

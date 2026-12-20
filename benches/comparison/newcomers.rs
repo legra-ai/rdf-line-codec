@@ -19,7 +19,7 @@ impl Oxixml {
                 .for_slice(text)
                 .inspect(|triple| assert!(triple.is_ok(), "oxixml-turtle reads"))
                 .count(),
-            Format::NQuads => oxixml_turtle::NQuadsParser::new()
+            Format::NQuads | Format::Cells => oxixml_turtle::NQuadsParser::new()
                 .for_slice(text)
                 .inspect(|quad| assert!(quad.is_ok(), "oxixml-turtle reads"))
                 .count(),
@@ -45,7 +45,7 @@ impl RdfReader {
                         .count()
                         .await
                 }
-                Format::NQuads => {
+                Format::NQuads | Format::Cells => {
                     NquadsReader::from(input)
                         .into_stream()
                         .inspect(|item| assert!(item.is_ok(), "rdf-reader-nquads reads"))
@@ -64,7 +64,7 @@ impl Purrdf {
     pub fn read(format: Format, text: &str) -> usize {
         let media_type = match format {
             Format::NTriples => "application/n-triples",
-            Format::NQuads => "application/n-quads",
+            Format::NQuads | Format::Cells => "application/n-quads",
         };
         let dataset = purrdf_rdf::parse_dataset_from_reader(text.as_bytes(), media_type, None)
             .expect("purrdf-rdf reads");

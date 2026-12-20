@@ -33,8 +33,28 @@ Parsing, staging and I/O remain fallible. Callers migrating from 0.0.1 remove
 the constructor `?` or `unwrap()`; the obsolete `InvalidNestingLimit` errors
 are removed.
 
-`LineWriter` stages one bounded record at a time and flushes it through
-Tokio. A cancelled flush can be resumed on the same writer. Blank-node labels
+`LineWriter` stages one bounded record at a time and writes it through
+Tokio. `stage_*` encodes a record in memory, `write_staged` hands it to the
+sink, and `flush` also flushes the sink. Await `write_staged` after each
+record and `flush` at the end: flushing every record defeats a `BufWriter`
+and ruins compression. `write_staged` returns when the sink has accepted the
+whole record and waits while it accepts none. Either step can be resumed on
+the same writer after a cancellation. The writer makes one sink write per
+record, so buffer a sink whose writes are expensive.
+
+Both writers take borrowed statements. `stage_nquad` and `stage_ntriple`
+accept a `QuadView` or `TripleView` of the caller's own text, a reference to
+an owned structural value, or one lent by `LineReader`; all take the same
+path and none is copied before it is encoded. An `IriView` is proof of
+validation: it comes free from an `iri_rfc3987::Iri`, or from
+`IriView::parse`, which validates text once and can be kept.
+`IriView::new_unchecked` is for text that another component has validated.
+
+`LineEncoder` is the writer without a sink. It appends lines to a caller's
+`Vec<u8>`, for example to encode batches on several threads; a refused
+statement leaves the buffer as it was.
+
+Blank-node labels
 are generated from scoped identities without a dataset-sized map. The reader
 recognizes RDF 1.2 version announcements as document hints. RDF 1.2 writers
 can stage an explicit announcement using `stage_version_announcement`.
@@ -46,7 +66,7 @@ for individual records, or `next_rdf11_ntriple` or `next_rdf11_nquad` for
 Tokio streams. These methods return native RDF 1.1 values and preserve
 ordinary datatype IRIs such as `rdf:dirLangString`, whose literal rules
 changed in RDF 1.2. Stage native triples and quads with
-`stage_rdf11_ntriple` or `stage_rdf11_nquad`, then await `flush` before
+`stage_rdf11_ntriple` or `stage_rdf11_nquad`, then await `write_staged` before
 staging another record. Native RDF 1.1 values follow RDF 1.1 Concepts term
 equality: a simple literal equals its `xsd:string` form, language tags compare
 case-insensitively, IRIs and lexical forms compare without normalization after
@@ -83,6 +103,22 @@ per read of the corpus (macOS, `BENCH_SUBJECT`, net of setup):
 
 The lending reader holds one record and 1 KiB of read-ahead; its peak heap
 stays under 0.1 MiB, while sophia's reaches 0.8 MiB.
+
+Time to write 200,000 statements on one core of a hosted runner (Intel Xeon
+Platinum 8573C, median of five runs). `cells` has the shape that
+[triplify](https://github.com/EKGF/triplify) writes for tables; its N-Quads
+encoder is ported into the benchmark. `LineEncoder` and triplify's encoder
+fill a buffer per 1,024 statements, and the other writers write to the sink.
+
+| Writer | N-Triples | N-Quads | cells |
+| --- | ---: | ---: | ---: |
+| `LineEncoder`, borrowed views | 8.5 ms | 10.2 ms | 9.4 ms |
+| `LineWriter`, borrowed views | 9.2 ms | 10.7 ms | 8.6 ms |
+| `LineWriter`, owned values | 13.6 ms | 14.1 ms | 12.4 ms |
+| triplify's encoder | 16.1 ms | 17.6 ms | 10.1 ms |
+| sophia | 16.2 ms | 18.0 ms | 12.1 ms |
+| rio | 24.4 ms | 28.2 ms | 28.3 ms |
+| oxttl | 26.2 ms | 30.1 ms | 30.1 ms |
 
 ## Standards and conformance targets
 

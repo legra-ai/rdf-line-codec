@@ -44,5 +44,12 @@ pub use syntax::{LineError, LineSyntax, RdfVersion, VersionAnnouncement};
 
 mod encoder;
 mod record_buffer;
+mod record_encoder;
+mod view;
 mod writer;
+pub use encoder::LineEncoder;
+pub use view::{
+    BlankNodeView, GraphView, IriView, LanguageView, LiteralView, NestedView, ObjectView, QuadView,
+    SubjectView, TripleView,
+};
 pub use writer::{LineWriter, WriteError};

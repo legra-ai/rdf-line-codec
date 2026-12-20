@@ -1,5 +1,7 @@
 //! Staging storage for one encoded record.
 
+use std::mem::MaybeUninit;
+
 use crate::WriteError;
 
 /// Where a record is encoded to: bytes are only ever appended.
@@ -33,12 +35,44 @@ pub(crate) trait RecordOutput {
         limit: usize,
     ) -> Result<(), WriteError> {
         let room = self.grab(prefix.len() + body.len() + suffix.len(), limit)?;
-        let (head, rest) = room.split_at_mut(prefix.len());
-        head.copy_from_slice(prefix);
-        let (middle, tail) = rest.split_at_mut(body.len());
-        ShortCopy::copy(middle, body);
-        tail.copy_from_slice(suffix);
+        ShortCopy::framed(room, prefix, body, suffix);
         Ok(())
+    }
+}
+
+/// A byte of room to copy into, whether or not it holds a value yet.
+trait ByteCell: Copy {
+    /// Copy `from` into `into`, which has the same length.
+    fn copy_all(into: &mut [Self], from: &[u8]);
+
+    /// Copy a fixed number of bytes as one load and one store.
+    fn put<const N: usize>(into: &mut [Self; N], from: &[u8; N]);
+}
+
+impl ByteCell for u8 {
+    #[inline(always)]
+    fn copy_all(into: &mut [Self], from: &[u8]) {
+        into.copy_from_slice(from);
+    }
+
+    #[inline(always)]
+    fn put<const N: usize>(into: &mut [Self; N], from: &[u8; N]) {
+        *into = *from;
+    }
+}
+
+impl ByteCell for MaybeUninit<u8> {
+    #[inline(always)]
+    fn copy_all(into: &mut [Self], from: &[u8]) {
+        into.write_copy_of_slice(from);
+    }
+
+    #[inline(always)]
+    fn put<const N: usize>(into: &mut [Self; N], from: &[u8; N]) {
+        // SAFETY: `[MaybeUninit<u8>; N]` and `[u8; N]` have the same size and
+        // alignment, the exclusive reference is valid for writing all `N`
+        // bytes, and initialised bytes are valid for `MaybeUninit`.
+        unsafe { into.as_mut_ptr().cast::<[u8; N]>().write(*from) };
     }
 }
 
@@ -47,75 +81,105 @@ pub(crate) trait RecordOutput {
 struct ShortCopy;
 
 impl ShortCopy {
+    /// Fill `room`, which has their joint length, with the three pieces.
+    #[inline(always)]
+    fn framed<C: ByteCell>(room: &mut [C], prefix: &[u8], body: &[u8], suffix: &[u8]) {
+        let (head, rest) = room.split_at_mut(prefix.len());
+        C::copy_all(head, prefix);
+        let (middle, tail) = rest.split_at_mut(body.len());
+        Self::copy(middle, body);
+        C::copy_all(tail, suffix);
+    }
+
     /// Copy `from` into `into`, which has the same length.
     #[inline(always)]
-    fn copy(into: &mut [u8], from: &[u8]) {
+    fn copy<C: ByteCell>(into: &mut [C], from: &[u8]) {
+        debug_assert_eq!(into.len(), from.len(), "every cell of the room is filled");
         match from.len() {
-            8..=16 => Self::ends::<8>(into, from),
-            17..=32 => Self::ends::<16>(into, from),
-            33..=64 => Self::ends::<32>(into, from),
-            _ => into.copy_from_slice(from),
+            8..=16 => Self::ends::<C, 8>(into, from),
+            17..=32 => Self::ends::<C, 16>(into, from),
+            33..=64 => Self::ends::<C, 32>(into, from),
+            _ => C::copy_all(into, from),
         }
     }
 
     /// Copy the first and last `N` bytes, which together cover at most
     /// `2 * N` bytes and may overlap.
     #[inline(always)]
-    fn ends<const N: usize>(into: &mut [u8], from: &[u8]) {
+    fn ends<C: ByteCell, const N: usize>(into: &mut [C], from: &[u8]) {
         let (Some(first), Some(last)) = (from.first_chunk::<N>(), from.last_chunk::<N>()) else {
             unreachable!("the length selects the chunk size");
         };
         if let Some(room) = into.first_chunk_mut::<N>() {
-            *room = *first;
+            C::put(room, first);
         }
         if let Some(room) = into.last_chunk_mut::<N>() {
-            *room = *last;
+            C::put(room, last);
         }
     }
 }
 
-/// A record appended to the lines that a caller collects. While it is being
-/// encoded, the lines hold zeroed room past `end`.
+/// A record appended to the lines that a caller collects. Copied pieces go
+/// straight into the spare capacity, which is never zeroed first.
 pub(crate) struct AppendedRecord<'a> {
     lines: &'a mut Vec<u8>,
     start: usize,
-    end: usize,
 }
 
 impl<'a> AppendedRecord<'a> {
-    /// Room claimed beyond the bytes that are asked for, so that an ordinary
-    /// record grows the lines once.
-    const AHEAD: usize = 192;
-
     #[inline]
     pub(crate) fn new(lines: &'a mut Vec<u8>) -> Self {
         let start = lines.len();
-        Self {
-            lines,
-            start,
-            end: start,
+        Self { lines, start }
+    }
+
+    #[inline(always)]
+    fn check(&self, count: usize, limit: usize) -> Result<(), WriteError> {
+        if count > limit - (self.lines.len() - self.start) {
+            return Err(WriteError::TooLong { limit });
         }
+        Ok(())
     }
 }
 
 impl RecordOutput for AppendedRecord<'_> {
     #[inline(always)]
     fn grab(&mut self, count: usize, limit: usize) -> Result<&mut [u8], WriteError> {
-        let from = self.end;
-        if count > limit - (from - self.start) {
-            return Err(WriteError::TooLong { limit });
-        }
-        self.end = from + count;
-        if self.end > self.lines.len() {
-            self.lines.resize(self.end + Self::AHEAD, 0);
-        }
-        Ok(&mut self.lines[from..self.end])
+        self.check(count, limit)?;
+        let from = self.lines.len();
+        self.lines.resize(from + count, 0);
+        Ok(&mut self.lines[from..])
+    }
+
+    #[inline(always)]
+    fn extend(&mut self, bytes: &[u8], limit: usize) -> Result<(), WriteError> {
+        self.framed(b"", bytes, b"", limit)
+    }
+
+    #[inline(always)]
+    fn framed(
+        &mut self,
+        prefix: &[u8],
+        body: &[u8],
+        suffix: &[u8],
+        limit: usize,
+    ) -> Result<(), WriteError> {
+        let count = prefix.len() + body.len() + suffix.len();
+        self.check(count, limit)?;
+        self.lines.reserve(count);
+        let room = &mut self.lines.spare_capacity_mut()[..count];
+        ShortCopy::framed(room, prefix, body, suffix);
+        let end = self.lines.len() + count;
+        // SAFETY: the `count` bytes past the old length lie within the
+        // capacity (they were sliced from it), and `ShortCopy::framed` has
+        // just written each of them: it splits the room at the lengths of
+        // the pieces, so each piece fills its part exactly.
+        unsafe { self.lines.set_len(end) };
+        Ok(())
     }
 
     #[inline]
-    fn finish(&mut self) {
-        self.lines.truncate(self.end);
-    }
+    fn finish(&mut self) {}
 
     fn discard(&mut self) {
         self.lines.truncate(self.start);

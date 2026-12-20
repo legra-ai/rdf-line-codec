@@ -235,6 +235,17 @@ impl Subject {
         );
     }
 
+    /// triplify's own kind of quads come out byte for byte as its encoder
+    /// writes them, so it can change encoders without changing its files.
+    pub fn verify_same_bytes_as_triplify(corpus: &Corpus) {
+        let quads = Oxttl::quads(corpus.cells());
+        assert!(
+            Borrowed::encode(Format::Cells, &quads, Vec::new())
+                == Triplify::write(Format::Cells, &quads, Vec::new()),
+            "the encoders differ"
+        );
+    }
+
     /// The statements of a text with every blank node named alike, because
     /// sophia renames blank nodes.
     fn without_labels(text: &str) -> Vec<OxQuad> {

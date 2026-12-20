@@ -70,5 +70,6 @@ fn main() {
     for subject in Subject::all() {
         subject.verify(&corpus);
     }
+    Subject::verify_same_bytes_as_triplify(&corpus);
     Results::from_env().write(&measurements);
 }

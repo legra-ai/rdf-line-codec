@@ -21,7 +21,11 @@ pub(crate) struct RecordEncoder<'a, O> {
     pub(crate) depth: usize,
 }
 
+// The methods that every statement passes through are inlined into the two
+// encoding entry points, so a borrowed view is taken apart in registers and
+// never stored. Escapes, generated labels and triple terms stay calls.
 impl<O: RecordOutput> RecordEncoder<'_, O> {
+    #[inline(always)]
     fn append(&mut self, bytes: &[u8]) -> Result<(), WriteError> {
         self.output.extend(bytes, self.limit)
     }
@@ -37,14 +41,14 @@ impl<O: RecordOutput> RecordEncoder<'_, O> {
     }
 
     /// An IRI followed by `suffix`.
-    #[inline]
+    #[inline(always)]
     fn iri_then(&mut self, value: &str, suffix: &[u8]) -> Result<(), WriteError> {
         self.framed(b"<", value.as_bytes(), suffix)
     }
 
     // Use an injective document label for the (scope, label) pair. This
     // preserves identity across positions without a document-sized map.
-    fn blank(&mut self, blank: &BlankNodeView<'_>, suffix: &[u8]) -> Result<(), WriteError> {
+    fn blank(&mut self, blank: BlankNodeView<'_>, suffix: &[u8]) -> Result<(), WriteError> {
         if let Some(scope) = self.blank_node_scope {
             if !same_bytes(blank.scope().as_str().as_bytes(), scope.as_str().as_bytes()) {
                 return Err(WriteError::BlankNodeScope);
@@ -72,17 +76,19 @@ impl<O: RecordOutput> RecordEncoder<'_, O> {
         Ok(())
     }
 
+    #[inline(always)]
     pub(crate) fn finish_record(&mut self, graph: &GraphView<'_>) -> Result<(), WriteError> {
         match graph {
             GraphView::Default => self.append(b" .\n"),
             GraphView::Iri(iri) => self.framed(b" <", iri.as_str().as_bytes(), b"> .\n"),
             GraphView::BlankNode(blank) => {
                 self.append(b" ")?;
-                self.blank(blank, b" .\n")
+                self.blank(*blank, b" .\n")
             }
         }
     }
 
+    #[inline(always)]
     pub(crate) fn triple(&mut self, triple: &TripleView<'_>) -> Result<(), WriteError> {
         self.head(triple)?;
         match &triple.object {
@@ -93,6 +99,7 @@ impl<O: RecordOutput> RecordEncoder<'_, O> {
 
     /// A triple-term object, walked without recursion to the first object
     /// that is not a triple term.
+    #[inline(never)]
     fn nested(&mut self, mut inner: NestedView<'_>) -> Result<(), WriteError> {
         if self.version == RdfVersion::V11 {
             return Err(WriteError::Version);
@@ -119,19 +126,21 @@ impl<O: RecordOutput> RecordEncoder<'_, O> {
     }
 
     /// An object that is not a triple term.
+    #[inline(always)]
     fn atom(&mut self, object: &ObjectView<'_>) -> Result<(), WriteError> {
         match object {
             ObjectView::Iri(iri) => self.iri_then(iri.as_str(), b">"),
-            ObjectView::BlankNode(blank) => self.blank(blank, b""),
+            ObjectView::BlankNode(blank) => self.blank(*blank, b""),
             ObjectView::Literal(literal) => self.literal(literal),
             ObjectView::Triple(inner) => self.nested(*inner),
         }
     }
 
+    #[inline(always)]
     fn head(&mut self, triple: &TripleView<'_>) -> Result<(), WriteError> {
         match &triple.subject {
             SubjectView::Iri(iri) => self.iri_then(iri.as_str(), b"> ")?,
-            SubjectView::BlankNode(blank) => self.blank(blank, b" ")?,
+            SubjectView::BlankNode(blank) => self.blank(*blank, b" ")?,
         }
         self.iri_then(triple.predicate.as_str(), b"> ")
     }
@@ -164,12 +173,20 @@ impl<O: RecordOutput> RecordEncoder<'_, O> {
         Ok(())
     }
 
-    /// Write a literal's lexical form: unescaped runs in one copy each,
-    /// and each byte that may start an escape checked on its own.
+    /// Write a literal's lexical form.
+    #[inline(always)]
     fn lexical(&mut self, lexical: &str) -> Result<(), WriteError> {
-        let Some(first) = escape_position(lexical.as_bytes()) else {
-            return self.framed(b"\"", lexical.as_bytes(), b"\"");
-        };
+        match escape_position(lexical.as_bytes()) {
+            None => self.framed(b"\"", lexical.as_bytes(), b"\""),
+            Some(first) => self.escaped(lexical, first),
+        }
+    }
+
+    /// Write a lexical form whose byte at `first` may start an escape:
+    /// unescaped runs in one copy each, and each such byte checked on its
+    /// own.
+    #[inline(never)]
+    fn escaped(&mut self, lexical: &str, first: usize) -> Result<(), WriteError> {
         self.append(b"\"")?;
         let mut rest = lexical;
         let mut next = Some(first);
@@ -227,6 +244,7 @@ impl<O: RecordOutput> RecordEncoder<'_, O> {
         Ok(true)
     }
 
+    #[inline(always)]
     fn literal(&mut self, literal: &LiteralView<'_>) -> Result<(), WriteError> {
         let v12 = self.version == RdfVersion::V12;
         self.lexical(literal.lexical())?;

@@ -9,7 +9,8 @@
 //! size of the generated dataset; without `--bench`, as under `cargo test`,
 //! a small corpus runs as a smoke test. `BENCH_SUBJECT=<index>` runs only
 //! that subject repeatedly (`BENCH_REPEAT` times, default 10), for a
-//! profiler or an instruction count. `BENCH_RESULTS=<path>` also
+//! profiler or an instruction count. `BENCH_ONLY=<text>` measures only the
+//! subjects whose label contains it. `BENCH_RESULTS=<path>` also
 //! writes the measurements as TSV for `scripts/competitor_watch.py`.
 
 mod borrowed;
@@ -49,7 +50,9 @@ fn main() {
         return;
     }
     println!("{}", Measurement::HEADER);
+    let only = std::env::var("BENCH_ONLY").unwrap_or_default();
     let measurements: Vec<Measurement> = Subject::all()
+        .filter(|subject| subject.label().contains(&only))
         .map(|subject| {
             let measurement = Measurement::take(&ALLOCATOR, subject, &corpus);
             println!("{measurement}");

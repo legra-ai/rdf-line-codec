@@ -108,6 +108,7 @@ impl LineEncoder {
         self.nquad(&quad.into(), &mut AppendedRecord::new(lines))
     }
 
+    #[inline(always)]
     pub(crate) fn ntriple(
         &self,
         triple: &TripleView<'_>,
@@ -117,6 +118,7 @@ impl LineEncoder {
         self.encode(triple, &GraphView::Default, escape_tabs, output)
     }
 
+    #[inline(always)]
     pub(crate) fn nquad(
         &self,
         quad: &QuadView<'_>,
@@ -145,6 +147,7 @@ impl LineEncoder {
         self.version
     }
 
+    #[inline(always)]
     fn encode<O: RecordOutput>(
         &self,
         triple: &TripleView<'_>,

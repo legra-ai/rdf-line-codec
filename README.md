@@ -104,6 +104,22 @@ per read of the corpus (macOS, `BENCH_SUBJECT`, net of setup):
 The lending reader holds one record and 1 KiB of read-ahead; its peak heap
 stays under 0.1 MiB, while sophia's reaches 0.8 MiB.
 
+Time to write 200,000 statements on one core of a hosted runner (Intel Xeon
+Platinum 8573C, median of five runs). `cells` has the shape that
+[triplify](https://github.com/EKGF/triplify) writes for tables; its N-Quads
+encoder is ported into the benchmark. `LineEncoder` and triplify's encoder
+fill a buffer per 1,024 statements, and the other writers write to the sink.
+
+| Writer | N-Triples | N-Quads | cells |
+| --- | ---: | ---: | ---: |
+| `LineEncoder`, borrowed views | 8.5 ms | 10.2 ms | 9.4 ms |
+| `LineWriter`, borrowed views | 9.2 ms | 10.7 ms | 8.6 ms |
+| `LineWriter`, owned values | 13.6 ms | 14.1 ms | 12.4 ms |
+| triplify's encoder | 16.1 ms | 17.6 ms | 10.1 ms |
+| sophia | 16.2 ms | 18.0 ms | 12.1 ms |
+| rio | 24.4 ms | 28.2 ms | 28.3 ms |
+| oxttl | 26.2 ms | 30.1 ms | 30.1 ms |
+
 ## Standards and conformance targets
 
 Read and write [N-Triples 1.1](https://www.w3.org/TR/n-triples/), [N-Quads 1.1](https://www.w3.org/TR/n-quads/), [N-Triples 1.2](https://www.w3.org/TR/rdf12-n-triples/) and [N-Quads 1.2](https://www.w3.org/TR/rdf12-n-quads/).

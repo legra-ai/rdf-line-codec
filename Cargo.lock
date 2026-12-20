@@ -1377,6 +1377,7 @@ dependencies = [
 name = "rdf-line-codec"
 version = "0.0.16"
 dependencies = [
+ "borrow-or-share",
  "futures-util",
  "iri-rfc3987",
  "memchr",

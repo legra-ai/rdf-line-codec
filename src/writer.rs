@@ -1,12 +1,12 @@
 use std::{io, num::NonZeroUsize};
 
 use iri_rfc3987::Iri;
-use rdf_structural_model::{GraphName, Quad, Rdf11Quad, Rdf11Triple, Triple};
+use rdf_structural_model::{Rdf11Quad, Rdf11Triple};
 use tokio::io::{AsyncWrite, AsyncWriteExt};
 
-use crate::encoder::Encoder;
 use crate::record_buffer::RecordBuffer;
-use crate::{RdfVersion, VersionAnnouncement};
+use crate::view::{QuadView, TripleView};
+use crate::{LineEncoder, RdfVersion, VersionAnnouncement};
 
 /// A record validation or output failure.
 #[derive(Debug, thiserror::Error)]
@@ -23,7 +23,7 @@ pub enum WriteError {
     BlankNodeScope,
     #[error("blank node identifier is not a line-syntax label")]
     BlankNodeLabel,
-    #[error("flush the staged record before staging another")]
+    #[error("write the staged record before staging another")]
     PendingRecord,
     #[error("line output stopped after an earlier I/O error")]
     Stopped,
@@ -31,33 +31,36 @@ pub enum WriteError {
 
 /// Bounded async writer for either RDF line format.
 ///
-/// Stage one record, then await [Self::flush] before obtaining another
-/// input value. A cancelled flush can be resumed on this writer. An I/O
-/// failure can leave a partial record in the sink and stops the writer.
+/// Staging, writing and flushing are separate steps:
+///
+/// 1. A `stage_*` method encodes one record in memory. It touches no sink.
+/// 2. [`Self::write_staged`] hands the record to the sink. The call waits
+///    while the sink accepts no bytes, which is the back-pressure. The bytes
+///    may still sit in a buffer of the sink, such as a
+///    [`BufWriter`](tokio::io::BufWriter) or a compressor.
+/// 3. [`Self::flush`] also flushes the sink. Await it when the bytes must
+///    leave such a buffer: usually once, at the end of the document.
+///    Flushing every record defeats the buffer and ruins compression.
+///
+/// The writer makes one sink write per record, so put a buffer in front of a
+/// sink whose writes are expensive.
+///
+/// Both output steps can be cancelled: await either again on this writer to
+/// resume, without losing or repeating a byte. Until a staged record is
+/// written completely, staging another is refused. An I/O failure can leave
+/// a partial record in the sink and stops the writer.
 pub struct LineWriter<W> {
     sink: W,
+    encoder: LineEncoder,
     record: RecordBuffer,
     offset: usize,
-    limit: usize,
-    version: RdfVersion,
-    depth: usize,
     stopped: bool,
-    blank_node_scope: Option<Iri<String>>,
 }
 
 impl<W: AsyncWrite + Unpin> LineWriter<W> {
     /// The byte limit counts the entire encoded record, including its newline.
     pub fn new(sink: W, version: RdfVersion, limit: NonZeroUsize, depth: usize) -> Self {
-        Self {
-            sink,
-            record: RecordBuffer::new(),
-            offset: 0,
-            limit: limit.get(),
-            version,
-            depth,
-            stopped: false,
-            blank_node_scope: None,
-        }
+        Self::with_encoder(sink, LineEncoder::new(version, limit, depth))
     }
 
     /// Preserve valid source labels from a single document scope.
@@ -71,82 +74,75 @@ impl<W: AsyncWrite + Unpin> LineWriter<W> {
         depth: usize,
         scope: Iri<String>,
     ) -> Self {
-        let mut writer = Self::new(sink, version, limit, depth);
-        writer.blank_node_scope = Some(scope);
-        writer
+        let encoder = LineEncoder::preserving_blank_node_labels(version, limit, depth, scope);
+        Self::with_encoder(sink, encoder)
+    }
+
+    /// Write the lines of `encoder` to `sink`.
+    pub fn with_encoder(sink: W, encoder: LineEncoder) -> Self {
+        Self {
+            sink,
+            encoder,
+            record: RecordBuffer::new(),
+            offset: 0,
+            stopped: false,
+        }
     }
 
     /// Stage one RDF 1.2 VERSION directive, including its newline.
     ///
     /// The hint is caller-selected and leaves the configured writer grammar
-    /// unchanged. Flush it before staging the next record. RDF 1.1 writers
+    /// unchanged. Write it before staging the next record. RDF 1.1 writers
     /// reject all directives, including the 1.1 hint.
     pub fn stage_version_announcement(
         &mut self,
         announcement: VersionAnnouncement,
     ) -> Result<(), WriteError> {
         self.check_stage()?;
-        if self.version != RdfVersion::V12 {
-            return Err(WriteError::Version);
-        }
-        let bytes = match announcement {
-            VersionAnnouncement::V11 => b"VERSION \"1.1\"\n".as_slice(),
-            VersionAnnouncement::V12Basic => b"VERSION \"1.2-basic\"\n".as_slice(),
-            VersionAnnouncement::V12 => b"VERSION \"1.2\"\n".as_slice(),
-        };
-        self.record.extend(bytes, self.limit)
+        self.encoder.announcement(announcement, &mut self.record)
     }
 
     /// Validate and encode a triple without writing to the sink.
-    pub fn stage_ntriple(&mut self, triple: &Triple) -> Result<(), WriteError> {
-        self.stage(
-            &GraphName::Default,
-            self.version == RdfVersion::V12,
-            |encoder| encoder.triple(triple, encoder.depth),
-        )
+    ///
+    /// Takes a [`TripleView`] of the caller's own text, or a reference to a
+    /// structural triple.
+    #[inline]
+    pub fn stage_ntriple<'a>(
+        &mut self,
+        triple: impl Into<TripleView<'a>>,
+    ) -> Result<(), WriteError> {
+        self.check_stage()?;
+        self.encoder.ntriple(&triple.into(), &mut self.record)
     }
 
     /// Validate and encode a quad without writing to the sink.
-    pub fn stage_nquad(&mut self, quad: &Quad) -> Result<(), WriteError> {
-        self.stage(quad.graph(), true, |encoder| {
-            encoder.triple(quad.triple(), encoder.depth)
-        })
+    ///
+    /// Takes a [`QuadView`] of the caller's own text, or a reference to a
+    /// structural quad.
+    #[inline]
+    pub fn stage_nquad<'a>(&mut self, quad: impl Into<QuadView<'a>>) -> Result<(), WriteError> {
+        self.check_stage()?;
+        self.encoder.nquad(&quad.into(), &mut self.record)
     }
 
     /// Stage a native RDF 1.1 triple. Requires an RDF 1.1 configuration.
     pub fn stage_rdf11_ntriple(&mut self, triple: &Rdf11Triple) -> Result<(), WriteError> {
-        self.stage(&GraphName::Default, false, |encoder| {
-            encoder.rdf11_triple(triple)
-        })
+        self.check_rdf11()?;
+        self.stage_ntriple(triple)
     }
 
     /// Stage a native RDF 1.1 quad. Requires an RDF 1.1 configuration.
     pub fn stage_rdf11_nquad(&mut self, quad: &Rdf11Quad) -> Result<(), WriteError> {
-        self.stage(quad.graph(), true, |encoder| {
-            encoder.rdf11_triple(quad.triple())
-        })
+        self.check_rdf11()?;
+        self.stage_nquad(quad)
     }
 
-    fn stage(
-        &mut self,
-        graph: &GraphName,
-        escape_tabs: bool,
-        encode: impl FnOnce(&mut Encoder<'_>) -> Result<(), WriteError>,
-    ) -> Result<(), WriteError> {
+    fn check_rdf11(&self) -> Result<(), WriteError> {
         self.check_stage()?;
-        let mut encoder = Encoder {
-            output: &mut self.record,
-            escape_tabs,
-            limit: self.limit,
-            version: self.version,
-            depth: self.depth,
-            blank_node_scope: self.blank_node_scope.as_ref(),
-        };
-        if let Err(error) = encode(&mut encoder).and_then(|()| encoder.finish_record(graph)) {
-            self.record.clear();
-            return Err(error);
+        match self.encoder.version() {
+            RdfVersion::V11 => Ok(()),
+            RdfVersion::V12 => Err(WriteError::Version),
         }
-        Ok(())
     }
 
     fn check_stage(&self) -> Result<(), WriteError> {
@@ -159,35 +155,44 @@ impl<W: AsyncWrite + Unpin> LineWriter<W> {
         Ok(())
     }
 
-    /// Write any staged bytes and flush the underlying sink.
-    pub async fn flush(&mut self) -> Result<(), WriteError> {
+    /// Write the staged record to the sink, without flushing the sink.
+    ///
+    /// Returns when the sink has accepted every byte; does nothing when no
+    /// record is staged.
+    pub async fn write_staged(&mut self) -> Result<(), WriteError> {
         if self.stopped {
             return Err(WriteError::Stopped);
         }
-        if let Err(error) = self.flush_inner().await {
-            self.stopped = true;
-            return Err(WriteError::Io(error));
+        while self.offset < self.record.len() {
+            let rest = &self.record.as_slice()[self.offset..];
+            let result = match self.sink.write(rest).await {
+                Ok(0) => Err(io::Error::from(io::ErrorKind::WriteZero)),
+                result => result,
+            };
+            self.offset += self.checked(result)?;
         }
         self.record.clear();
         self.offset = 0;
         Ok(())
     }
 
-    async fn flush_inner(&mut self) -> io::Result<()> {
-        while self.offset < self.record.len() {
-            let written = self
-                .sink
-                .write(&self.record.as_slice()[self.offset..])
-                .await?;
-            if written == 0 {
-                return Err(io::Error::from(io::ErrorKind::WriteZero));
-            }
-            self.offset += written;
-        }
-        self.sink.flush().await
+    /// Write any staged record, then flush the sink.
+    pub async fn flush(&mut self) -> Result<(), WriteError> {
+        self.write_staged().await?;
+        let result = self.sink.flush().await;
+        self.checked(result)
     }
 
-    /// Recover the sink after successful delivery of all staged records.
+    /// Stop the writer on an I/O failure.
+    fn checked<T>(&mut self, result: io::Result<T>) -> Result<T, WriteError> {
+        result.map_err(|error| {
+            self.stopped = true;
+            WriteError::Io(error)
+        })
+    }
+
+    /// Recover the sink once every staged record is written. The sink is not
+    /// flushed here; its buffered bytes stay in it.
     pub fn into_inner(self) -> Result<W, WriteError> {
         if self.stopped {
             Err(WriteError::Stopped)

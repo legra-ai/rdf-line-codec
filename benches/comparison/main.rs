@@ -1,7 +1,9 @@
 //! Reader and writer throughput and peak heap use against the Rust crates
 //! that read or write N-Triples and N-Quads: oxttl, rio_turtle,
 //! sophia_turtle and nquads-syntax (reader only), plus the readers
-//! oxixml-turtle, rdf-reader-ntriples/-nquads and purrdf-rdf.
+//! oxixml-turtle, rdf-reader-ntriples/-nquads and purrdf-rdf, and a port of
+//! triplify's N-Quads encoder. `write-cells` writes triplify-shaped quads:
+//! table cells in one named graph, without blank nodes.
 //!
 //! Run with `cargo bench --bench comparison`. `BENCH_STATEMENTS` sets the
 //! size of the generated dataset; without `--bench`, as under `cargo test`,
@@ -10,6 +12,7 @@
 //! profiler or an instruction count. `BENCH_RESULTS=<path>` also
 //! writes the measurements as TSV for `scripts/competitor_watch.py`.
 
+mod borrowed;
 mod corpus;
 mod measure;
 mod newcomers;
@@ -18,6 +21,7 @@ mod rio;
 mod rivals;
 mod sink;
 mod subjects;
+mod triplify;
 
 use measure::{Measurement, PeakAllocator, Results};
 use subjects::Subject;
@@ -38,8 +42,9 @@ fn main() {
             .ok()
             .and_then(|value| value.parse().ok())
             .unwrap_or(10);
+        let input = subject.prepare(&corpus);
         for _ in 0..repeat {
-            subject.run(&corpus);
+            subject.execute(&input, &corpus);
         }
         return;
     }
@@ -58,6 +63,9 @@ fn main() {
             "{} must read or write every statement",
             measurement.label()
         );
+    }
+    for subject in Subject::all() {
+        subject.verify(&corpus);
     }
     Results::from_env().write(&measurements);
 }

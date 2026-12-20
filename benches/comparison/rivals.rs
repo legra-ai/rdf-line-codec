@@ -13,7 +13,7 @@ use sophia_turtle::{
 };
 
 pub use crate::rio::Rio;
-use crate::{sink::LineCounter, subjects::Format};
+use crate::{sink::Sink, subjects::Format};
 
 /// oxttl 0.2, the maintained successor of rio_turtle.
 pub struct Oxttl;
@@ -25,7 +25,7 @@ impl Oxttl {
                 .for_slice(text)
                 .inspect(|triple| assert!(triple.is_ok(), "oxttl reads"))
                 .count(),
-            Format::NQuads => NQuadsParser::new()
+            Format::NQuads | Format::Cells => NQuadsParser::new()
                 .for_slice(text)
                 .inspect(|quad| assert!(quad.is_ok(), "oxttl reads"))
                 .count(),
@@ -39,22 +39,22 @@ impl Oxttl {
             .expect("oxttl reads")
     }
 
-    pub fn write(format: Format, quads: &[OxQuad]) -> usize {
+    pub fn write<W: Sink>(format: Format, quads: &[OxQuad], sink: W) -> W {
         match format {
             Format::NTriples => {
-                let mut writer = NTriplesSerializer::new().for_writer(LineCounter::default());
+                let mut writer = NTriplesSerializer::new().for_writer(sink);
                 for quad in quads {
                     let triple = TripleRef::new(&quad.subject, &quad.predicate, &quad.object);
                     writer.serialize_triple(triple).expect("oxttl writes");
                 }
-                writer.finish().lines()
+                writer.finish()
             }
-            Format::NQuads => {
-                let mut writer = NQuadsSerializer::new().for_writer(LineCounter::default());
+            Format::NQuads | Format::Cells => {
+                let mut writer = NQuadsSerializer::new().for_writer(sink);
                 for quad in quads {
                     writer.serialize_quad(quad).expect("oxttl writes");
                 }
-                writer.finish().lines()
+                writer.finish()
             }
         }
     }
@@ -68,7 +68,7 @@ impl Sophia {
         let mut count = 0;
         match format {
             Format::NTriples => nt::parse_str(text).for_each_triple(|_| count += 1),
-            Format::NQuads => nq::parse_str(text).for_each_quad(|_| count += 1),
+            Format::NQuads | Format::Cells => nq::parse_str(text).for_each_quad(|_| count += 1),
         }
         .expect("sophia reads");
         count
@@ -78,8 +78,7 @@ impl Sophia {
         nq::parse_str(text).collect_quads().expect("sophia reads")
     }
 
-    pub fn write(format: Format, quads: &[Spog<SimpleTerm<'static>>]) -> usize {
-        let mut sink = LineCounter::default();
+    pub fn write<W: Sink>(format: Format, quads: &[Spog<SimpleTerm<'static>>], mut sink: W) -> W {
         match format {
             Format::NTriples => {
                 let triples = quads
@@ -90,14 +89,14 @@ impl Sophia {
                     .map(|_| ())
                     .expect("sophia writes");
             }
-            Format::NQuads => {
+            Format::NQuads | Format::Cells => {
                 SophiaNQuads::new(&mut sink)
                     .serialize_dataset(&quads)
                     .map(|_| ())
                     .expect("sophia writes");
             }
         }
-        sink.lines()
+        sink
     }
 }
 

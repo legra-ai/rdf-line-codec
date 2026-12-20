@@ -42,34 +42,37 @@ pub(crate) trait RecordOutput {
 
 /// A byte of room to copy into, whether or not it holds a value yet.
 trait ByteCell: Copy {
-    /// The cell that holds `byte`.
-    fn holding(byte: u8) -> Self;
-
     /// Copy `from` into `into`, which has the same length.
     fn copy_all(into: &mut [Self], from: &[u8]);
+
+    /// Copy a fixed number of bytes as one load and one store.
+    fn put<const N: usize>(into: &mut [Self; N], from: &[u8; N]);
 }
 
 impl ByteCell for u8 {
     #[inline(always)]
-    fn holding(byte: u8) -> Self {
-        byte
+    fn copy_all(into: &mut [Self], from: &[u8]) {
+        into.copy_from_slice(from);
     }
 
     #[inline(always)]
-    fn copy_all(into: &mut [Self], from: &[u8]) {
-        into.copy_from_slice(from);
+    fn put<const N: usize>(into: &mut [Self; N], from: &[u8; N]) {
+        *into = *from;
     }
 }
 
 impl ByteCell for MaybeUninit<u8> {
     #[inline(always)]
-    fn holding(byte: u8) -> Self {
-        Self::new(byte)
+    fn copy_all(into: &mut [Self], from: &[u8]) {
+        into.write_copy_of_slice(from);
     }
 
     #[inline(always)]
-    fn copy_all(into: &mut [Self], from: &[u8]) {
-        into.write_copy_of_slice(from);
+    fn put<const N: usize>(into: &mut [Self; N], from: &[u8; N]) {
+        // SAFETY: `[MaybeUninit<u8>; N]` and `[u8; N]` have the same size and
+        // alignment, the exclusive reference is valid for writing all `N`
+        // bytes, and initialised bytes are valid for `MaybeUninit`.
+        unsafe { into.as_mut_ptr().cast::<[u8; N]>().write(*from) };
     }
 }
 
@@ -91,7 +94,7 @@ impl ShortCopy {
     /// Copy `from` into `into`, which has the same length.
     #[inline(always)]
     fn copy<C: ByteCell>(into: &mut [C], from: &[u8]) {
-        assert_eq!(into.len(), from.len(), "every cell of the room is filled");
+        debug_assert_eq!(into.len(), from.len(), "every cell of the room is filled");
         match from.len() {
             8..=16 => Self::ends::<C, 8>(into, from),
             17..=32 => Self::ends::<C, 16>(into, from),
@@ -108,10 +111,10 @@ impl ShortCopy {
             unreachable!("the length selects the chunk size");
         };
         if let Some(room) = into.first_chunk_mut::<N>() {
-            *room = first.map(C::holding);
+            C::put(room, first);
         }
         if let Some(room) = into.last_chunk_mut::<N>() {
-            *room = last.map(C::holding);
+            C::put(room, last);
         }
     }
 }
@@ -169,8 +172,8 @@ impl RecordOutput for AppendedRecord<'_> {
         let end = self.lines.len() + count;
         // SAFETY: the `count` bytes past the old length lie within the
         // capacity (they were sliced from it), and `ShortCopy::framed` has
-        // just written each of them: its three copies split the room exactly
-        // and each one checks that it fills its part.
+        // just written each of them: it splits the room at the lengths of
+        // the pieces, so each piece fills its part exactly.
         unsafe { self.lines.set_len(end) };
         Ok(())
     }

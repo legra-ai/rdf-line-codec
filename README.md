@@ -151,7 +151,7 @@ which the other codecs share. The default is 1 KiB and the smallest budget,
 starts at 1 KiB and doubles only while reads fill it, so a slow source never
 pays for a large budget.
 
-Time relative to the default, and peak heap, for a 28 MB document (median
+Time relative to the default, and peak heap, for a 25 MB document (median
 of five hosted runners):
 
 | Budget | Time, in memory | Time, `tokio::fs` | Peak heap, in memory | Peak heap, `tokio::fs` |

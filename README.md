@@ -4,7 +4,8 @@ Streaming Rust reader and writer for N-Triples and N-Quads.
 
 The first implementation slice provides `RecordReader`, a Tokio pull reader
 shared by both formats. It accepts CR, LF, and CRLF, borrows each completed
-record, and enforces a caller-supplied byte limit plus 1 KiB of read-ahead.
+record, and enforces a caller-supplied byte limit plus a [memory budget](#memory), by default 1 KiB,
+of read-ahead.
 Dropping a pending read preserves the partial record. `LineSyntax` parses individual records
 or pulls the next triple or quad asynchronously. It returns
 `rdf-structural-model` values and takes a document blank-node scope, a grammar
@@ -101,7 +102,7 @@ per read of the corpus (macOS, `BENCH_SUBJECT`, net of setup):
 | oxttl | 1,766 M | 1,983 M |
 | rio | 2,491 M | 2,810 M |
 
-The lending reader holds one record and 1 KiB of read-ahead; its peak heap
+The lending reader holds one record and, by default, 1 KiB of read-ahead; its peak heap
 stays under 0.1 MiB, while sophia's reaches 0.8 MiB.
 
 Time to write 200,000 statements on one core of a hosted runner (AMD EPYC
@@ -119,6 +120,77 @@ fill a buffer per 1,024 statements, and the other writers write to the sink.
 | sophia | 15.2 ms | 16.1 ms | 15.7 ms |
 | rio | 22.8 ms | 25.4 ms | 23.8 ms |
 | oxttl | 24.1 ms | 25.9 ms | 23.9 ms |
+
+## Memory
+
+`with_memory_budget` on `RecordReader` and `LineReader` sets how many bytes the
+read-ahead buffer may take. The budget changes speed and memory, never which
+records are read or when one is returned: a record is returned as soon as its
+bytes have arrived, whatever the size of the buffer. A record that spans two
+reads is assembled in a buffer of its own, within the record limit.
+
+```rust
+use std::num::NonZeroUsize;
+
+use rdf_line_codec::{LineReader, LineSyntax, MemoryBudget, MemoryBudgetError};
+use tokio::fs::File;
+
+fn roomy(
+    file: File,
+    limit: NonZeroUsize,
+    syntax: LineSyntax,
+) -> Result<LineReader<File>, MemoryBudgetError> {
+    LineReader::new(file, limit, syntax).with_memory_budget(MemoryBudget::new(64 * 1024))
+}
+```
+
+`MemoryBudget`, `MemoryBudgetError` and `LengthHint` come from
+[`memory-budget`](https://docs.rs/memory-budget/latest/memory_budget/reader/),
+which the other codecs share. The default is 1 KiB and the smallest budget,
+`MINIMUM_MEMORY_BUDGET`, 256 bytes; less is refused. A buffer larger than 1 KiB
+starts at 1 KiB and doubles only while reads fill it, so a slow source never
+pays for a large budget.
+
+Time relative to the default, and peak heap, for a 28 MB document (median
+of five hosted runners):
+
+| Budget | Time, in memory | Time, `tokio::fs` | Peak heap, in memory | Peak heap, `tokio::fs` |
+| ---: | ---: | ---: | ---: | ---: |
+| 256 B | 1.01 | 2.34 | 0.6 KB | 1.3 KB |
+| 512 B | 1.01 | 1.24 | 0.8 KB | 1.8 KB |
+| 1 KiB (default) | 1.00 | 1.00 | 1.4 KB | 2.8 KB |
+| 4 KiB | 0.99 | 0.39 | 6.3 KB | 10.7 KB |
+| 16 KiB | 0.99 | 0.27 | 24.8 KB | 41.4 KB |
+| 64 KiB | 0.99 | 0.24 | 98.5 KB | 164.3 KB |
+| 256 KiB | 0.99 | 0.23 | 393.4 KB | 655.8 KB |
+
+In memory a larger buffer gains nothing. Every read of a `tokio::fs::File` is a
+round trip to another thread, and there 16 to 64 KiB gives nearly all of the
+gain. The peak for a file includes tokio's own buffer, as large as this one.
+
+### Many files
+
+`into_buffers` drops the source and all state of its document and returns its
+`ReaderBuffers`; `with_buffers` reads another document in them. Nothing carries
+over, also when the earlier document failed or was abandoned.
+`with_length_hint` passes a file's expected length: a small file then gets a
+buffer of its own size and a large one the full budget at once. A wrong hint
+changes no result.
+
+`cargo bench --bench many_files` reads tiny files of up to 8 KB (time relative
+to a new default reader per file, median of five hosted runners):
+
+| | Time, in memory | Time, `tokio::fs` | Peak heap, `tokio::fs` |
+| --- | ---: | ---: | ---: |
+| New reader per file | 1.00 | 1.00 | 2.6 KB |
+| Reused buffers | 0.99 | 0.95 | 2.8 KB |
+| Reused, 64 KiB budget | | 0.59 | 21.0 KB |
+| Reused, 64 KiB budget, length hint | | 0.59 | 13.0 KB |
+| The same, files through one `tokio::fs::read` | | 0.39 | 18.8 KB |
+
+Reuse mainly halves the allocations. The budget brings the time gain, and
+reading a file that is known to be small at once brings more. The hint saves
+memory rather than time.
 
 ## Standards and conformance targets
 

@@ -2,11 +2,12 @@
 
 use std::num::NonZeroUsize;
 
+use memory_budget::reader::{LengthHint, MemoryBudget, MemoryBudgetError};
 use rdf_structural_model::{Quad, Rdf11Quad, Rdf11Triple, Triple};
 use tokio::io::AsyncRead;
 
 use crate::iri_anchor::IriAnchor;
-use crate::{LineError, LineSyntax, RecordError, RecordReader};
+use crate::{LineError, LineSyntax, ReaderBuffers, RecordError, RecordReader};
 
 /// Reads N-Triples or N-Quads statements whose text is borrowed from the
 /// read-ahead buffer: a term is never copied, and an escaped term is
@@ -24,13 +25,53 @@ pub struct LineReader<R> {
 }
 
 impl<R: AsyncRead + Unpin> LineReader<R> {
+    /// The default memory budget, 1 KiB.
+    pub const DEFAULT_MEMORY_BUDGET: MemoryBudget = RecordReader::<R>::DEFAULT_MEMORY_BUDGET;
+    /// The smallest memory budget, 256 bytes.
+    pub const MINIMUM_MEMORY_BUDGET: MemoryBudget = RecordReader::<R>::MINIMUM_MEMORY_BUDGET;
+
     pub fn new(source: R, limit: NonZeroUsize, syntax: LineSyntax) -> Self {
+        Self::with_buffers(source, limit, syntax, ReaderBuffers::new())
+    }
+
+    /// Read `source` in the allocations of an earlier reader, as
+    /// [`RecordReader::with_buffers`] does.
+    pub fn with_buffers(
+        source: R,
+        limit: NonZeroUsize,
+        syntax: LineSyntax,
+        buffers: ReaderBuffers,
+    ) -> Self {
         Self {
-            records: RecordReader::new(source, limit),
+            records: RecordReader::with_buffers(source, limit, buffers),
             syntax,
             failed: false,
             anchor: IriAnchor::default(),
         }
+    }
+
+    /// Set the bytes the read-ahead buffer may take, as
+    /// [`RecordReader::with_memory_budget`] does.
+    ///
+    /// # Errors
+    ///
+    /// A budget below [`Self::MINIMUM_MEMORY_BUDGET`].
+    pub fn with_memory_budget(mut self, budget: MemoryBudget) -> Result<Self, MemoryBudgetError> {
+        self.records = self.records.with_memory_budget(budget)?;
+        Ok(self)
+    }
+
+    /// Size the first read for the source's expected length, as
+    /// [`RecordReader::with_length_hint`] does.
+    pub fn with_length_hint(mut self, length: LengthHint) -> Self {
+        self.records = self.records.with_length_hint(length);
+        self
+    }
+
+    /// Drop the source and everything read from it, and keep the
+    /// allocations for another document.
+    pub fn into_buffers(self) -> ReaderBuffers {
+        self.records.into_buffers()
     }
 
     pub fn syntax(&self) -> &LineSyntax {

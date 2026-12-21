@@ -1,10 +1,12 @@
-//! Pull-based record framing over a fixed read-ahead buffer.
+//! Pull-based record framing over a read-ahead buffer.
 
 use std::num::NonZeroUsize;
 
-use tokio::io::{AsyncRead, AsyncReadExt};
+use memory_budget::reader::{LengthHint, MemoryBudget, MemoryBudgetError};
+use tokio::io::AsyncRead;
 
-use crate::RecordError;
+use crate::read_ahead::ReadAhead;
+use crate::{ReaderBuffers, RecordError};
 
 /// Pull-based framing shared by both line formats.
 ///
@@ -16,8 +18,8 @@ use crate::RecordError;
 /// limit error stops the reader.
 pub struct RecordReader<R> {
     source: R,
-    // bounded: exactly `READ_AHEAD_BYTES`, allocated once.
-    buffer: Box<[u8]>,
+    // bounded: the memory budget.
+    buffer: ReadAhead,
     /// Start of the unconsumed bytes in `buffer`.
     position: usize,
     /// End of the bytes read into `buffer`.
@@ -44,21 +46,70 @@ enum Found {
 }
 
 impl<R: AsyncRead + Unpin> RecordReader<R> {
-    /// Bytes that may be buffered ahead of the current record.
-    pub const READ_AHEAD_BYTES: usize = 1024;
+    /// Bytes that may be buffered ahead of the current record by default.
+    pub const READ_AHEAD_BYTES: usize = Self::DEFAULT_MEMORY_BUDGET.bytes();
+    /// The default memory budget, 1 KiB.
+    pub const DEFAULT_MEMORY_BUDGET: MemoryBudget = ReadAhead::DEFAULT;
+    /// The smallest memory budget, 256 bytes.
+    pub const MINIMUM_MEMORY_BUDGET: MemoryBudget = ReadAhead::MINIMUM;
 
     pub fn new(source: R, limit: NonZeroUsize) -> Self {
+        Self::with_buffers(source, limit, ReaderBuffers::new())
+    }
+
+    /// Read `source` in the allocations of an earlier reader, exactly as a
+    /// new reader would. Set the memory budget again: it is not part of
+    /// the buffers.
+    pub fn with_buffers(source: R, limit: NonZeroUsize, buffers: ReaderBuffers) -> Self {
         Self {
             source,
-            buffer: vec![0; Self::READ_AHEAD_BYTES].into_boxed_slice(),
+            buffer: ReadAhead::new(buffers.read_ahead),
             position: 0,
             filled: 0,
-            record: Vec::new(),
+            record: buffers.record,
             limit: limit.get(),
             lent: 0,
             delivered: false,
             after_cr: false,
             stopped: false,
+        }
+    }
+
+    /// Set the bytes the read-ahead buffer may take. The budget changes
+    /// speed and memory, never which records are read or when a record is
+    /// returned. A buffer larger than 1 KiB starts at 1 KiB and doubles
+    /// while reads fill it.
+    ///
+    /// It is *not* a cap on the reader's heap: a record that spans two
+    /// reads is assembled in a buffer of its own, within the record limit.
+    ///
+    /// # Errors
+    ///
+    /// A budget below [`Self::MINIMUM_MEMORY_BUDGET`].
+    pub fn with_memory_budget(mut self, budget: MemoryBudget) -> Result<Self, MemoryBudgetError> {
+        self.buffer.set_budget(budget)?;
+        Ok(self)
+    }
+
+    /// Tell the reader how many bytes the source is expected to deliver,
+    /// such as a file's length, to size the first read within the budget.
+    /// A wrong hint changes no record.
+    pub fn with_length_hint(mut self, length: LengthHint) -> Self {
+        self.buffer.set_hint(length);
+        self
+    }
+
+    /// Drop the source and everything read from it, and keep the
+    /// allocations for another document.
+    pub fn into_buffers(self) -> ReaderBuffers {
+        let mut record = self.record;
+        record.clear();
+        if record.capacity() > self.buffer.max() {
+            record = Vec::new();
+        }
+        ReaderBuffers {
+            read_ahead: self.buffer.into_bytes(),
+            record,
         }
     }
 
@@ -113,7 +164,7 @@ impl<R: AsyncRead + Unpin> RecordReader<R> {
         if self.position == self.filled {
             self.position = 0;
             self.filled = 0;
-            match self.source.read(&mut self.buffer).await {
+            match self.buffer.refill(&mut self.source).await {
                 Ok(count) => self.filled = count,
                 Err(error) => {
                     self.stopped = true;

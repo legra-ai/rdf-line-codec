@@ -29,16 +29,20 @@ impl std::error::Error for RecordError {
     }
 }
 
+mod buffers;
 mod cursor;
 mod grammar;
 mod iri_anchor;
 mod line_reader;
 mod literal_parts;
 mod owned;
+mod read_ahead;
 mod record_reader;
 mod syntax;
 mod unescape;
+pub use buffers::ReaderBuffers;
 pub use line_reader::LineReader;
+pub use memory_budget::reader::{LengthHint, MemoryBudget, MemoryBudgetError};
 pub use record_reader::RecordReader;
 pub use syntax::{LineError, LineSyntax, RdfVersion, VersionAnnouncement};
 

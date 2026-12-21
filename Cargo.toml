@@ -10,6 +10,7 @@ license = "Apache-2.0"
 [dependencies]
 borrow-or-share = "0.2"
 iri-rfc3987 = "0.3.24"
+memory-budget = { version = "0.1.35", default-features = false }
 rdf-structural-model = "0.7.33"
 rdf-winnow = "0.1.5"
 winnow = "1"
@@ -30,11 +31,16 @@ rio_api = "0.8.6"
 rio_turtle = "0.8.6"
 sophia_api = "0.10.0"
 sophia_turtle = "0.10.0"
-tokio = { version = "1", features = ["macros", "rt", "io-util"] }
+tokio = { version = "1", features = ["fs", "macros", "rt", "io-util"] }
 
 [[bench]]
 name = "comparison"
 path = "benches/comparison/main.rs"
+harness = false
+
+[[bench]]
+name = "many_files"
+path = "benches/many_files/main.rs"
 harness = false
 
 [profile.bench]

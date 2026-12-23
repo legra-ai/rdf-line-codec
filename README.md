@@ -61,6 +61,12 @@ validation: it comes free from an `iri_rfc3987::Iri`, or from
 `IriView::parse`, which validates text once and can be kept.
 `IriView::new_unchecked` is for text that another component has validated.
 
+`LineSyntax::parse_term` and `LineEncoder::encode_term` read and write one term on
+its own: an IRI, blank node, literal or triple term in N-Triples syntax, as an
+argument, a table cell or a message holds it. `parse_term_in_place` lends the term
+from the caller's text. Both follow the same version, nesting and byte limits as
+statements.
+
 `LineEncoder` is the writer without a sink. It appends lines to a caller's
 `Vec<u8>`, for example to encode batches on several threads; a refused
 statement leaves the buffer as it was.

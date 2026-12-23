@@ -6,7 +6,7 @@ use iri_rfc3987::Iri;
 
 use crate::record_buffer::{AppendedRecord, RecordOutput};
 use crate::record_encoder::RecordEncoder;
-use crate::view::{GraphView, QuadView, TripleView};
+use crate::view::{GraphView, ObjectView, QuadView, TripleView};
 use crate::{RdfVersion, VersionAnnouncement, WriteError};
 
 /// Encodes statements as lines, appended to the caller's buffer.
@@ -108,6 +108,31 @@ impl LineEncoder {
         self.nquad(&quad.into(), &mut AppendedRecord::new(lines))
     }
 
+    /// Append one term to `text` as N-Triples writes it, without a line
+    /// ending. [`LineSyntax::parse_term`](crate::LineSyntax::parse_term)
+    /// reads it back.
+    ///
+    /// The byte limit applies to the term.
+    ///
+    /// # Errors
+    /// Refuses a term that the configuration cannot express, and then leaves
+    /// `text` as it was.
+    pub fn encode_term<'a>(
+        &self,
+        term: impl Into<ObjectView<'a>>,
+        text: &mut Vec<u8>,
+    ) -> Result<(), WriteError> {
+        let mut output = AppendedRecord::new(text);
+        let result = self
+            .record(self.version == RdfVersion::V12, &mut output)
+            .atom(&term.into());
+        match result {
+            Ok(()) => output.finish(),
+            Err(_) => output.discard(),
+        }
+        result
+    }
+
     #[inline(always)]
     pub(crate) fn ntriple(
         &self,
@@ -148,6 +173,22 @@ impl LineEncoder {
     }
 
     #[inline(always)]
+    fn record<'a, O: RecordOutput>(
+        &'a self,
+        escape_tabs: bool,
+        output: &'a mut O,
+    ) -> RecordEncoder<'a, O> {
+        RecordEncoder {
+            output,
+            escape_tabs,
+            limit: self.limit,
+            version: self.version,
+            depth: self.depth,
+            blank_node_scope: self.blank_node_scope.as_ref(),
+        }
+    }
+
+    #[inline(always)]
     fn encode<O: RecordOutput>(
         &self,
         triple: &TripleView<'_>,
@@ -155,14 +196,7 @@ impl LineEncoder {
         escape_tabs: bool,
         output: &mut O,
     ) -> Result<(), WriteError> {
-        let mut encoder = RecordEncoder {
-            output,
-            escape_tabs,
-            limit: self.limit,
-            version: self.version,
-            depth: self.depth,
-            blank_node_scope: self.blank_node_scope.as_ref(),
-        };
+        let mut encoder = self.record(escape_tabs, output);
         let result = encoder
             .triple(triple)
             .and_then(|()| encoder.finish_record(graph));

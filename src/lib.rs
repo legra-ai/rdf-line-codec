@@ -39,6 +39,7 @@ mod owned;
 mod read_ahead;
 mod record_reader;
 mod syntax;
+mod term;
 mod unescape;
 pub use buffers::ReaderBuffers;
 pub use line_reader::LineReader;

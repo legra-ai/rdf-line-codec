@@ -12,9 +12,37 @@ use crate::literal_parts::LiteralParts;
 use crate::{LineError, LineSyntax, RdfVersion};
 
 impl LineSyntax {
+    /// A term on its own, up to the end of the input.
+    pub(crate) fn term<'a>(
+        &'a self,
+        input: &mut RecordCursor<'a, '_>,
+    ) -> Result<Term<&'a str>, LineError> {
+        if !(input.starts_with(b"<<(") && self.version == RdfVersion::V12) {
+            return self.atom(input);
+        }
+        let Some(within) = self.depth.checked_sub(1) else {
+            return Err(LineError::NestingLimit { limit: self.depth });
+        };
+        input.take_prefix(b"<<(")?;
+        input.space();
+        let triple = self.triple_within(input, within)?;
+        input.take_prefix(b")>>")?;
+        Ok(Term::triple(triple))
+    }
+
+    #[inline]
     pub(crate) fn triple<'a>(
         &'a self,
         input: &mut RecordCursor<'a, '_>,
+    ) -> Result<Triple<&'a str>, LineError> {
+        self.triple_within(input, self.depth)
+    }
+
+    /// A triple whose object nests at most `depth` triple terms.
+    fn triple_within<'a>(
+        &'a self,
+        input: &mut RecordCursor<'a, '_>,
+        depth: usize,
     ) -> Result<Triple<&'a str>, LineError> {
         // RDF 1.2 triple terms can nest only in object position. Retain the
         // unfinished subject/predicate pairs in a caller-bounded frame stack,
@@ -23,7 +51,7 @@ impl LineSyntax {
         loop {
             let (subject, predicate) = self.head(input)?;
             if input.starts_with(b"<<(") && self.version == RdfVersion::V12 {
-                if parents.len() == self.depth {
+                if parents.len() == depth {
                     return Err(LineError::NestingLimit { limit: self.depth });
                 }
                 input.take_prefix(b"<<(")?;
@@ -32,13 +60,7 @@ impl LineSyntax {
                 parents.push((subject, predicate));
                 continue;
             }
-            let object = match input.first() {
-                Some(b'_') => Term::BlankNode(self.blank(input)?),
-                Some(b'"') => {
-                    Term::Literal(self.literal_parts(input)?.into_rdf12(&self.datatypes)?)
-                }
-                _ => Term::Iri(input.iri()?),
-            };
+            let object = self.atom(input)?;
             let mut triple = Triple::new(subject, predicate, object);
             input.space();
             while let Some((subject, predicate)) = parents.pop() {
@@ -48,6 +70,16 @@ impl LineSyntax {
             }
             return Ok(triple);
         }
+    }
+
+    /// A term that is not a triple term.
+    #[inline(always)]
+    fn atom<'a>(&'a self, input: &mut RecordCursor<'a, '_>) -> Result<Term<&'a str>, LineError> {
+        Ok(match input.first() {
+            Some(b'_') => Term::BlankNode(self.blank(input)?),
+            Some(b'"') => Term::Literal(self.literal_parts(input)?.into_rdf12(&self.datatypes)?),
+            _ => Term::Iri(input.iri()?),
+        })
     }
 
     pub(crate) fn rdf11_triple<'a>(

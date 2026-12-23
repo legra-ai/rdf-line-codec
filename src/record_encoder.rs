@@ -125,9 +125,9 @@ impl<O: RecordOutput> RecordEncoder<'_, O> {
         }
     }
 
-    /// An object that is not a triple term.
+    /// An object, or any term on its own.
     #[inline(always)]
-    fn atom(&mut self, object: &ObjectView<'_>) -> Result<(), WriteError> {
+    pub(crate) fn atom(&mut self, object: &ObjectView<'_>) -> Result<(), WriteError> {
         match object {
             ObjectView::Iri(iri) => self.iri_then(iri.as_str(), b">"),
             ObjectView::BlankNode(blank) => self.blank(*blank, b""),

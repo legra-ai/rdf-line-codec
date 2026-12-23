@@ -81,6 +81,16 @@ impl<'a, 'm> RecordCursor<'a, 'm> {
         }
     }
 
+    /// Only white space is left.
+    pub(crate) fn finish_term(&mut self) -> Result<(), LineError> {
+        self.space();
+        if self.rest.is_empty() {
+            Ok(())
+        } else {
+            Err(LineError::Syntax)
+        }
+    }
+
     pub(crate) fn iri(&mut self) -> Result<Iri<&'a str>, LineError> {
         let body = self.delimited(Delimited::iri_ref)?.unescape(false)?;
         self.anchor.parse(body)

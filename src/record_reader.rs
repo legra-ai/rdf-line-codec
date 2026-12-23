@@ -1,8 +1,9 @@
 //! Pull-based record framing over a read-ahead buffer.
 
-use std::num::NonZeroUsize;
+use std::num::{NonZeroU64, NonZeroUsize};
 
 use memory_budget::reader::{LengthHint, MemoryBudget, MemoryBudgetError};
+use rdf_structural_model::DocumentPosition;
 use tokio::io::AsyncRead;
 
 use crate::read_ahead::ReadAhead;
@@ -20,12 +21,20 @@ pub struct RecordReader<R> {
     source: R,
     // bounded: the memory budget.
     buffer: ReadAhead,
+    /// Bytes of the document before `buffer`.
+    before: u64,
+    /// Line feeds of the document before the current record. They are
+    /// counted as terminators: the parser may write a decoded one into a
+    /// record.
+    line_feeds: u64,
     /// Start of the unconsumed bytes in `buffer`.
     position: usize,
     /// End of the bytes read into `buffer`.
     filled: usize,
     // bounded: never longer than `limit`.
     record: Vec<u8>,
+    /// Where the document holds the start of `record`.
+    record_start: u64,
     limit: usize,
     /// Buffered bytes of the record lent by the previous call, plus its
     /// terminator, still to be consumed.
@@ -64,9 +73,12 @@ impl<R: AsyncRead + Unpin> RecordReader<R> {
         Self {
             source,
             buffer: ReadAhead::new(buffers.read_ahead),
+            before: 0,
+            line_feeds: 0,
             position: 0,
             filled: 0,
             record: buffers.record,
+            record_start: 0,
             limit: limit.get(),
             lent: 0,
             delivered: false,
@@ -118,6 +130,19 @@ impl<R: AsyncRead + Unpin> RecordReader<R> {
         &self.source
     }
 
+    /// Where the record returned by the last call starts in the document, or
+    /// the one that exceeded the limit: its byte offset and line.
+    ///
+    /// A line ends with LF or CRLF here. A lone CR ends a record but no line.
+    pub fn record_position(&self) -> DocumentPosition {
+        let offset = if self.record.is_empty() {
+            self.before + self.position as u64
+        } else {
+            self.record_start
+        };
+        DocumentPosition::new(offset, NonZeroU64::MIN.saturating_add(self.line_feeds))
+    }
+
     /// Read the next record. EOF can terminate a non-empty final record.
     pub async fn next_record(&mut self) -> Result<Option<&[u8]>, RecordError> {
         Ok(self.next_record_mut().await?.map(|record| &*record))
@@ -128,6 +153,9 @@ impl<R: AsyncRead + Unpin> RecordReader<R> {
     pub(crate) async fn next_record_mut(&mut self) -> Result<Option<&mut [u8]>, RecordError> {
         if self.stopped {
             return Err(RecordError::Stopped);
+        }
+        if !self.after_cr && (self.lent > 0 || self.delivered) {
+            self.line_feeds += 1;
         }
         self.position += core::mem::take(&mut self.lent);
         if self.delivered {
@@ -162,6 +190,7 @@ impl<R: AsyncRead + Unpin> RecordReader<R> {
     /// Refill the buffer when it is empty.
     async fn fill(&mut self) -> Result<(), RecordError> {
         if self.position == self.filled {
+            self.before += self.filled as u64;
             self.position = 0;
             self.filled = 0;
             match self.buffer.refill(&mut self.source).await {
@@ -183,6 +212,7 @@ impl<R: AsyncRead + Unpin> RecordReader<R> {
             self.after_cr = false;
             if bytes.first() == Some(&b'\n') {
                 self.position += 1;
+                self.line_feeds += 1;
                 return Ok(Found::Pending);
             }
         }
@@ -197,6 +227,9 @@ impl<R: AsyncRead + Unpin> RecordReader<R> {
             return Err(RecordError::TooLong { limit: self.limit });
         }
         let Some(end) = end else {
+            if self.record.is_empty() {
+                self.record_start = self.before + self.position as u64;
+            }
             self.record.reserve_exact(count);
             self.record.extend_from_slice(bytes);
             self.position += count;

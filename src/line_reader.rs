@@ -3,7 +3,7 @@
 use std::num::NonZeroUsize;
 
 use memory_budget::reader::{LengthHint, MemoryBudget, MemoryBudgetError};
-use rdf_structural_model::{Quad, Rdf11Quad, Rdf11Triple, Triple};
+use rdf_structural_model::{DocumentPosition, Quad, Rdf11Quad, Rdf11Triple, Triple};
 use tokio::io::AsyncRead;
 
 use crate::iri_anchor::IriAnchor;
@@ -19,7 +19,7 @@ use crate::{LineError, LineSyntax, ReaderBuffers, RecordError, RecordReader};
 pub struct LineReader<R> {
     records: RecordReader<R>,
     syntax: LineSyntax,
-    /// Set by a syntax error, which stops the reader.
+    /// Set by an error in the document, which stops the reader.
     failed: bool,
     anchor: IriAnchor,
 }
@@ -83,6 +83,15 @@ impl<R: AsyncRead + Unpin> LineReader<R> {
         self.records.source()
     }
 
+    /// Where the record at which reading failed starts in the document: its
+    /// byte offset and line, as [`RecordReader::record_position`] counts them.
+    ///
+    /// `None` until reading fails, and also when the source failed, since
+    /// that says nothing about the document.
+    pub fn error_position(&self) -> Option<DocumentPosition> {
+        self.failed.then(|| self.records.record_position())
+    }
+
     pub async fn next_ntriple(&mut self) -> Result<Option<Triple<&str>>, LineError> {
         if !self.advance().await? {
             return Ok(None);
@@ -134,12 +143,11 @@ impl<R: AsyncRead + Unpin> LineReader<R> {
             return Err(LineError::Record(RecordError::Stopped));
         }
         loop {
-            let Some(record) = self
-                .records
-                .next_record_mut()
-                .await
-                .map_err(LineError::Record)?
-            else {
+            let next = self.records.next_record_mut().await.map_err(|error| {
+                self.failed = matches!(error, RecordError::TooLong { .. });
+                LineError::Record(error)
+            });
+            let Some(record) = next? else {
                 return Ok(false);
             };
             if Self::may_hold_statement(record) {

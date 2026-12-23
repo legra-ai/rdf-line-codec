@@ -22,6 +22,16 @@ is validated from its path on. Nothing is allocated per statement. The
 `parse_*_in_place` methods lend from a caller's mutable record the same way;
 the owned `parse_*` and `LineSyntax::next_*` methods copy the lent value.
 
+`LineReader::error_position` is the byte offset and line at which the record
+that failed starts, and `RecordReader::record_position` the same for any record
+lent. A lone CR ends a record but does not count as a line. Neither depends on
+how the input was divided into reads.
+
+`LineWriter::preserving_blank_node_labels` writes the labels of one scope as they
+are. The caller vouches that each names one node, and the writer refuses a node
+of another scope and a label that the line formats cannot write.
+`LineWriter::new` encodes scope and label instead.
+
 Nesting follows the caller's configured budget, including depths above 32.
 The parser uses an explicit frame stack bounded by that budget; the writer
 walks nested object terms without recursive calls. A value beyond the budget

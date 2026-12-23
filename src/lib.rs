@@ -43,6 +43,7 @@ mod unescape;
 pub use buffers::ReaderBuffers;
 pub use line_reader::LineReader;
 pub use memory_budget::reader::{LengthHint, MemoryBudget, MemoryBudgetError};
+pub use rdf_structural_model::DocumentPosition;
 pub use record_reader::RecordReader;
 pub use syntax::{LineError, LineSyntax, RdfVersion, VersionAnnouncement};
 

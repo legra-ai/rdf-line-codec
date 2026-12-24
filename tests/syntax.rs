@@ -31,7 +31,7 @@ fn distinguishes_versions_and_enforces_nesting() {
     let triple_term = b"<urn:s> <urn:p> <<( <urn:a> <urn:b> <urn:c> )>> .";
     assert!(matches!(
         syntax(RdfVersion::V11).parse_ntriple(triple_term),
-        Err(LineError::Syntax)
+        Err(LineError::Syntax(_))
     ));
     assert!(matches!(
         syntax(RdfVersion::V12)

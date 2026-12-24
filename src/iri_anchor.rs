@@ -1,8 +1,8 @@
 //! The IRIs that later IRIs of a document are parsed beside.
 
-use iri_rfc3987::Iri;
+use iri_rfc3987::{Iri, IriRef};
 
-use crate::LineError;
+use crate::{LineError, SyntaxError};
 
 /// Remembers the last IRIs with distinct schemes and authorities, so that
 /// an IRI that shares its scheme and authority with one of them — nearly
@@ -30,7 +30,7 @@ impl IriAnchor {
             Some(known) => known.parse_sibling(text),
             None => Iri::parse(text),
         }
-        .map_err(|_| LineError::Syntax)?;
+        .map_err(|_| Self::refusal(text))?;
         match slot {
             Some(slot)
                 if self.known[slot]
@@ -45,5 +45,16 @@ impl IriAnchor {
             }
         }
         Ok(iri)
+    }
+
+    #[cold]
+    fn refusal(text: &str) -> SyntaxError {
+        if text.starts_with('<') {
+            return SyntaxError::TripleTerm;
+        }
+        match IriRef::parse(text) {
+            Ok(_) => SyntaxError::RelativeIri,
+            Err(_) => SyntaxError::InvalidIri,
+        }
     }
 }

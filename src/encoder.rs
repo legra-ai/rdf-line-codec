@@ -4,6 +4,7 @@ use std::num::NonZeroUsize;
 
 use iri_rfc3987::Iri;
 
+use crate::nesting::MAX_NESTING;
 use crate::record_buffer::{AppendedRecord, RecordOutput};
 use crate::record_encoder::RecordEncoder;
 use crate::view::{GraphView, ObjectView, QuadView, TripleView};
@@ -48,7 +49,7 @@ pub struct LineEncoder {
 
 impl LineEncoder {
     /// `limit` bounds each encoded line in bytes, including its newline, and
-    /// `depth` the nesting of triple terms.
+    /// `depth` the nesting of triple terms, 128 at most.
     ///
     /// Blank-node labels are generated from scope and label, so nodes of
     /// different scopes stay distinct.
@@ -57,7 +58,7 @@ impl LineEncoder {
         Self {
             limit: limit.get(),
             version,
-            depth,
+            depth: depth.min(MAX_NESTING),
             blank_node_scope: None,
         }
     }

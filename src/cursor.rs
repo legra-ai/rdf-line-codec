@@ -5,9 +5,9 @@ use rdf_structural_model::DatatypeOrigin;
 use rdf_winnow::{Delimited, Input, LangDirection, RdfResult, blank_node_label, lang_tag};
 use winnow::stream::StreamIsPartial;
 
-use crate::LineError;
 use crate::beside::Beside;
 use crate::unescape::Unescape;
+use crate::{LineError, SyntaxError};
 
 /// The unread rest of a record whose bytes were checked to be UTF-8 once,
 /// when the cursor was created.
@@ -30,8 +30,11 @@ impl<'a, 'm> RecordCursor<'a, 'm> {
     /// Check the whole record once and skip leading white space.
     pub(crate) fn new(record: &'a mut [u8], beside: &'m mut Beside) -> Result<Self, LineError> {
         beside.datatype = None;
-        if memchr::memchr2(b'\n', b'\r', record).is_some() || str::from_utf8(record).is_err() {
-            return Err(LineError::Syntax);
+        if memchr::memchr2(b'\n', b'\r', record).is_some() {
+            return Err(SyntaxError::LineEnding.into());
+        }
+        if str::from_utf8(record).is_err() {
+            return Err(SyntaxError::Encoding.into());
         }
         let mut cursor = Self {
             rest: record,
@@ -63,9 +66,19 @@ impl<'a, 'm> RecordCursor<'a, 'm> {
         self.split(count);
     }
 
-    pub(crate) fn take_prefix(&mut self, prefix: &[u8]) -> Result<(), LineError> {
+    /// Skip `count` bytes that were looked at before.
+    pub(crate) fn skip(&mut self, count: usize) {
+        self.split(count);
+    }
+
+    /// Skip `prefix`, or fail with `missing`.
+    pub(crate) fn take_prefix(
+        &mut self,
+        prefix: &[u8],
+        missing: SyntaxError,
+    ) -> Result<(), LineError> {
         if !self.starts_with(prefix) {
-            return Err(LineError::Syntax);
+            return Err(missing.into());
         }
         self.split(prefix.len());
         Ok(())
@@ -74,12 +87,12 @@ impl<'a, 'm> RecordCursor<'a, 'm> {
     /// The statement terminator, then only white space or a comment.
     pub(crate) fn finish(&mut self) -> Result<(), LineError> {
         self.space();
-        self.take_prefix(b".")?;
+        self.take_prefix(b".", SyntaxError::MissingTerminator)?;
         self.space();
         if self.is_ignored() {
             Ok(())
         } else {
-            Err(LineError::Syntax)
+            Err(SyntaxError::TrailingText.into())
         }
     }
 
@@ -89,13 +102,30 @@ impl<'a, 'm> RecordCursor<'a, 'm> {
         if self.rest.is_empty() {
             Ok(())
         } else {
-            Err(LineError::Syntax)
+            Err(SyntaxError::TrailingText.into())
         }
     }
 
-    pub(crate) fn iri(&mut self) -> Result<Iri<&'a str>, LineError> {
-        let body = self.delimited(Delimited::iri_ref)?.unescape(false)?;
+    /// An IRI, where `missing` tells what is wrong without one.
+    pub(crate) fn iri(&mut self, missing: SyntaxError) -> Result<Iri<&'a str>, LineError> {
+        let Some(token) = Delimited::iri_ref(self.rest) else {
+            return Err(self.not_an_iri(missing).into());
+        };
+        let body = self.body(&token).unescape(false)?;
         self.beside.anchor.parse(body)
+    }
+
+    #[cold]
+    fn not_an_iri(&self, missing: SyntaxError) -> SyntaxError {
+        if self.starts_with(b"<<") {
+            SyntaxError::TripleTerm
+        } else if self.first() != Some(b'<') {
+            missing
+        } else if memchr::memchr(b'>', self.rest).is_none() {
+            SyntaxError::UnterminatedIri
+        } else {
+            SyntaxError::InvalidIri
+        }
     }
 
     /// Note how the literal just read got its datatype.
@@ -109,15 +139,16 @@ impl<'a, 'm> RecordCursor<'a, 'm> {
 
     /// The decoded body of a double-quoted string.
     pub(crate) fn string(&mut self) -> Result<&'a str, LineError> {
-        self.delimited(|bytes| Delimited::short_string(bytes, b'"'))?
-            .unescape(true)
+        let token =
+            Delimited::short_string(self.rest, b'"').ok_or(SyntaxError::UnterminatedString)?;
+        self.body(&token).unescape(true)
     }
 
     pub(crate) fn lang(&mut self) -> Result<LangSuffix<'a>, LineError> {
         let start = self.rest.as_ptr() as usize;
         let (consumed, body, direction) = {
             let mut input = Self::input(self.rest);
-            let tag = lang_tag(&mut input).map_err(|_| LineError::Syntax)?;
+            let tag = lang_tag(&mut input).map_err(|_| SyntaxError::LanguageTag)?;
             let offset = tag.tag.as_ptr() as usize - start;
             let consumed = self.rest.len() - input.len();
             (consumed, offset..offset + tag.tag.len(), tag.direction)
@@ -137,19 +168,16 @@ impl<'a, 'm> RecordCursor<'a, 'm> {
         let start = self.rest.as_ptr() as usize;
         let (consumed, body) = {
             let mut input = Self::input(self.rest);
-            let body = lexer(&mut input).map_err(|_| LineError::Syntax)?;
+            let body = lexer(&mut input).map_err(|_| SyntaxError::BlankNodeLabel)?;
             let offset = body.as_ptr() as usize - start;
             (self.rest.len() - input.len(), offset..offset + body.len())
         };
         Ok(&mut self.split(consumed)[body])
     }
 
-    fn delimited(
-        &mut self,
-        delimit: fn(&[u8]) -> Option<Delimited>,
-    ) -> Result<&'a mut [u8], LineError> {
-        let token = delimit(self.rest).ok_or(LineError::Syntax)?;
-        Ok(&mut self.split(token.consumed())[token.body()])
+    /// Split `token` off the rest and return what it encloses.
+    fn body(&mut self, token: &Delimited) -> &'a mut [u8] {
+        &mut self.split(token.consumed())[token.body()]
     }
 
     /// A complete (not partial) lexer input over `bytes`.

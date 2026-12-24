@@ -88,13 +88,16 @@ fn anything_but_one_term_is_refused() {
         "<< <ex:s> <ex:p> <ex:o> >>",
     ] {
         assert!(
-            matches!(syntax.parse_term(text.as_bytes()), Err(LineError::Syntax)),
+            matches!(
+                syntax.parse_term(text.as_bytes()),
+                Err(LineError::Syntax(_))
+            ),
             "{text:?}"
         );
     }
     assert!(matches!(
         syntax.parse_term(b"\"\xff\""),
-        Err(LineError::Syntax)
+        Err(LineError::Syntax(_))
     ));
 }
 
@@ -123,7 +126,7 @@ fn rdf_1_1_has_no_triple_terms() {
     let text = b"<<( <ex:s> <ex:p> <ex:o> )>>";
     assert!(matches!(
         syntax(RdfVersion::V11, 4).parse_term(text),
-        Err(LineError::Syntax)
+        Err(LineError::Syntax(_))
     ));
     let term = syntax(RdfVersion::V12, 4).parse_term(text).unwrap();
     assert!(matches!(

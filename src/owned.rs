@@ -6,7 +6,7 @@ use rdf_structural_model::{
     Rdf11Literal, Rdf11Quad, Rdf11Term, Rdf11Triple, Subject, Term, Triple,
 };
 
-use crate::LineError;
+use crate::{LineError, SyntaxError};
 
 /// Copy a value lent from a record into one that owns its text. Every
 /// part was validated when it was parsed; nothing is parsed again except
@@ -30,7 +30,7 @@ impl IntoOwned for BlankNodeId<&str> {
 
     fn into_owned(self) -> Result<BlankNodeId, LineError> {
         BlankNodeId::try_new(self.scope().to_owned(), self.label().to_owned())
-            .map_err(|_| LineError::Syntax)
+            .map_err(|_| SyntaxError::BlankNodeLabel.into())
     }
 }
 
@@ -39,7 +39,8 @@ impl IntoOwned for LiteralMetadata<&str> {
 
     fn into_owned(self) -> Result<LiteralMetadata, LineError> {
         let language = |tag: &LanguageTag<&str>| {
-            LanguageTag::try_new(tag.as_str().to_owned()).map_err(|_| LineError::Syntax)
+            LanguageTag::try_new(tag.as_str().to_owned())
+                .map_err(|_| LineError::Syntax(SyntaxError::LanguageTag))
         };
         let facets = match self.facets() {
             LiteralFacets::None => LiteralFacets::None,
@@ -61,7 +62,8 @@ impl IntoOwned for Literal<&str> {
 
     fn into_owned(self) -> Result<Literal, LineError> {
         let metadata = self.metadata().clone().into_owned()?;
-        Literal::try_new(self.lexical().to_owned(), metadata).map_err(|_| LineError::Syntax)
+        Literal::try_new(self.lexical().to_owned(), metadata)
+            .map_err(|_| SyntaxError::LanguageDatatype.into())
     }
 }
 
@@ -70,7 +72,8 @@ impl IntoOwned for Rdf11Literal<&str> {
 
     fn into_owned(self) -> Result<Rdf11Literal, LineError> {
         let metadata = self.metadata().clone().into_owned()?;
-        Rdf11Literal::try_new(self.lexical().to_owned(), metadata).map_err(|_| LineError::Syntax)
+        Rdf11Literal::try_new(self.lexical().to_owned(), metadata)
+            .map_err(|_| SyntaxError::LanguageDatatype.into())
     }
 }
 

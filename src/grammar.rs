@@ -9,7 +9,7 @@ use rdf_winnow::LangDirection;
 
 use crate::cursor::RecordCursor;
 use crate::literal_parts::LiteralParts;
-use crate::{LineError, LineSyntax, RdfVersion};
+use crate::{LineError, LineSyntax, RdfVersion, SyntaxError};
 
 impl LineSyntax {
     /// A term on its own, up to the end of the input.
@@ -23,10 +23,10 @@ impl LineSyntax {
         let Some(within) = self.depth.checked_sub(1) else {
             return Err(LineError::NestingLimit { limit: self.depth });
         };
-        input.take_prefix(b"<<(")?;
+        input.skip(b"<<(".len());
         input.space();
         let triple = self.triple_within(input, within)?;
-        input.take_prefix(b")>>")?;
+        input.take_prefix(b")>>", SyntaxError::UnterminatedTripleTerm)?;
         Ok(Term::triple(triple))
     }
 
@@ -54,7 +54,7 @@ impl LineSyntax {
                 if parents.len() == depth {
                     return Err(LineError::NestingLimit { limit: self.depth });
                 }
-                input.take_prefix(b"<<(")?;
+                input.skip(b"<<(".len());
                 input.space();
                 // bounded: at most the caller's nesting depth.
                 parents.push((subject, predicate));
@@ -64,7 +64,7 @@ impl LineSyntax {
             let mut triple = Triple::new(subject, predicate, object);
             input.space();
             while let Some((subject, predicate)) = parents.pop() {
-                input.take_prefix(b")>>")?;
+                input.take_prefix(b")>>", SyntaxError::UnterminatedTripleTerm)?;
                 triple = Triple::new(subject, predicate, Term::triple(triple));
                 input.space();
             }
@@ -78,7 +78,7 @@ impl LineSyntax {
         Ok(match input.first() {
             Some(b'_') => Term::BlankNode(self.blank(input)?),
             Some(b'"') => Term::Literal(self.literal_parts(input)?.into_rdf12(&self.datatypes)?),
-            _ => Term::Iri(input.iri()?),
+            _ => Term::Iri(input.iri(SyntaxError::Object)?),
         })
     }
 
@@ -92,7 +92,7 @@ impl LineSyntax {
             Some(b'"') => {
                 Rdf11Term::Literal(self.literal_parts(input)?.into_rdf11(&self.datatypes)?)
             }
-            _ => Rdf11Term::Iri(input.iri()?),
+            _ => Rdf11Term::Iri(input.iri(SyntaxError::Object)?),
         };
         input.space();
         Ok(Rdf11Triple::new(subject, predicate, object))
@@ -105,7 +105,7 @@ impl LineSyntax {
         match input.first() {
             Some(b'.') => Ok(GraphName::Default),
             Some(b'_') => Ok(GraphName::BlankNode(self.blank(input)?)),
-            _ => Ok(GraphName::Iri(input.iri()?)),
+            _ => Ok(GraphName::Iri(input.iri(SyntaxError::GraphOrTerminator)?)),
         }
     }
 
@@ -116,10 +116,10 @@ impl LineSyntax {
         let subject = if input.first() == Some(b'_') {
             Subject::BlankNode(self.blank(input)?)
         } else {
-            Subject::Iri(input.iri()?)
+            Subject::Iri(input.iri(SyntaxError::Subject)?)
         };
         input.space();
-        let predicate = input.iri()?;
+        let predicate = input.iri(SyntaxError::Predicate)?;
         input.space();
         Ok((subject, predicate))
     }
@@ -129,7 +129,7 @@ impl LineSyntax {
         input: &mut RecordCursor<'a, '_>,
     ) -> Result<BlankNodeId<&'a str>, LineError> {
         BlankNodeId::try_new(self.scope.borrow(), input.blank_label()?)
-            .map_err(|_| LineError::Syntax)
+            .map_err(|_| SyntaxError::BlankNodeLabel.into())
     }
 
     fn literal_parts<'a>(
@@ -142,21 +142,26 @@ impl LineSyntax {
             input.space();
         }
         if input.starts_with(b"^^") {
-            input.take_prefix(b"^^")?;
+            input.skip(b"^^".len());
             if self.version == RdfVersion::V12 {
                 input.space();
             }
             input.datatype(DatatypeOrigin::Written);
-            return Ok(LiteralParts::Typed(value, input.iri()?));
+            return Ok(LiteralParts::Typed(
+                value,
+                input.iri(SyntaxError::MissingDatatype)?,
+            ));
         }
         if input.first() != Some(b'@') {
             return Ok(LiteralParts::String(value));
         }
         let suffix = input.lang()?;
-        let language = LanguageTag::try_new(suffix.tag).map_err(|_| LineError::Syntax)?;
+        let language = LanguageTag::try_new(suffix.tag).map_err(|_| SyntaxError::LanguageTag)?;
         let direction = match suffix.direction {
             None => return Ok(LiteralParts::Language(value, language)),
-            Some(_) if self.version == RdfVersion::V11 => return Err(LineError::Syntax),
+            Some(_) if self.version == RdfVersion::V11 => {
+                return Err(SyntaxError::BaseDirection.into());
+            }
             Some(LangDirection::Ltr) => BaseDirection::Ltr,
             Some(LangDirection::Rtl) => BaseDirection::Rtl,
         };

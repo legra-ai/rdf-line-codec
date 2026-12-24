@@ -6,7 +6,7 @@ use rdf_structural_model::{
     RDF_LANG_STRING, Rdf11Literal, XSD_STRING,
 };
 
-use crate::LineError;
+use crate::{LineError, SyntaxError};
 
 /// The datatype IRIs implied by literal syntax, parsed once per document.
 pub(crate) struct ImpliedDatatypes {
@@ -66,7 +66,7 @@ impl<'a> LiteralParts<'a> {
         datatypes: &ImpliedDatatypes,
     ) -> Result<Rdf11Literal<&'a str>, LineError> {
         let (value, metadata) = self.into_metadata(datatypes);
-        Rdf11Literal::try_new(value, metadata).map_err(|_| LineError::Syntax)
+        Rdf11Literal::try_new(value, metadata).map_err(|_| SyntaxError::LanguageDatatype.into())
     }
 
     pub(crate) fn into_rdf12(
@@ -74,6 +74,6 @@ impl<'a> LiteralParts<'a> {
         datatypes: &ImpliedDatatypes,
     ) -> Result<Literal<&'a str>, LineError> {
         let (value, metadata) = self.into_metadata(datatypes);
-        Literal::try_new(value, metadata).map_err(|_| LineError::Syntax)
+        Literal::try_new(value, metadata).map_err(|_| SyntaxError::LanguageDatatype.into())
     }
 }

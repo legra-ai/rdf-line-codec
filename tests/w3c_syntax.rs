@@ -41,7 +41,7 @@ async fn pinned_w3c_syntax_manifests() {
             let result = parse(&bytes, version, quads).await;
             let passed = match expected {
                 "Positive" => result.is_ok(),
-                "Negative" => matches!(result, Err(LineError::Syntax)),
+                "Negative" => matches!(result, Err(LineError::Syntax(_))),
                 _ => panic!("unknown expectation {expected}"),
             };
             if !passed {

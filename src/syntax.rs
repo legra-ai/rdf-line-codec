@@ -2,12 +2,13 @@ use iri_rfc3987::Iri;
 use rdf_structural_model::{Quad, Rdf11Quad, Rdf11Triple, Triple};
 use tokio::io::AsyncRead;
 
-use crate::RecordError;
 use crate::beside::Beside;
 use crate::cursor::RecordCursor;
 use crate::literal_parts::ImpliedDatatypes;
+use crate::nesting::MAX_NESTING;
 use crate::owned::IntoOwned;
 use crate::record_reader::RecordReader;
+use crate::{RecordError, SyntaxError};
 
 /// Select the RDF grammar accepted by the reader.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -28,8 +29,11 @@ pub enum VersionAnnouncement {
 #[derive(Debug)]
 pub enum LineError {
     Record(RecordError),
-    Syntax,
-    NestingLimit { limit: usize },
+    /// The record is not valid in the selected syntax.
+    Syntax(SyntaxError),
+    NestingLimit {
+        limit: usize,
+    },
     UnsupportedVersion(String),
 }
 
@@ -37,10 +41,16 @@ impl std::fmt::Display for LineError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Record(error) => error.fmt(f),
-            Self::Syntax => f.write_str("invalid RDF line record"),
+            Self::Syntax(reason) => write!(f, "invalid RDF line record: {reason}"),
             Self::UnsupportedVersion(version) => write!(f, "unsupported RDF version {version:?}"),
             Self::NestingLimit { limit } => write!(f, "triple term nesting exceeds {limit}"),
         }
+    }
+}
+
+impl From<SyntaxError> for LineError {
+    fn from(reason: SyntaxError) -> Self {
+        Self::Syntax(reason)
     }
 }
 
@@ -54,7 +64,9 @@ impl std::error::Error for LineError {
 }
 
 /// Parser configuration for one RDF document. Give independent documents
-/// distinct blank-node scopes. A depth of zero disallows triple terms.
+/// distinct blank-node scopes. A depth of zero disallows triple terms, and
+/// one above 128 counts as that: a triple term takes stack for every level
+/// when it is copied, compared or dropped.
 ///
 /// The `*_in_place` methods lend the statement's text from the record,
 /// decoding escapes over the record's own bytes; the others return owned
@@ -71,7 +83,7 @@ impl LineSyntax {
         Self {
             scope,
             version,
-            depth,
+            depth: depth.min(MAX_NESTING),
             datatypes: ImpliedDatatypes::new(),
         }
     }
@@ -280,7 +292,7 @@ impl LineSyntax {
         if input.is_ignored() || self.version_announcement(&mut input)?.is_some() {
             Ok(())
         } else {
-            Err(LineError::Syntax)
+            Err(SyntaxError::Subject.into())
         }
     }
 
@@ -298,7 +310,7 @@ impl LineSyntax {
         if self.version == RdfVersion::V11 {
             Ok(())
         } else {
-            Err(LineError::Syntax)
+            Err(SyntaxError::RequiresRdf11.into())
         }
     }
 
@@ -310,14 +322,17 @@ impl LineSyntax {
             return Ok(None);
         }
         if self.version != RdfVersion::V12 {
-            return Err(LineError::Syntax);
+            return Err(SyntaxError::VersionAnnouncement.into());
         }
-        input.take_prefix(b"VERSION")?;
+        input.skip(b"VERSION".len());
         input.space();
+        if input.first() != Some(b'"') {
+            return Err(SyntaxError::VersionAnnouncement.into());
+        }
         let spelling = input.string()?;
         input.space();
         if !input.is_ignored() {
-            return Err(LineError::Syntax);
+            return Err(SyntaxError::VersionAnnouncement.into());
         }
         match spelling {
             "1.1" => Ok(Some(VersionAnnouncement::V11)),

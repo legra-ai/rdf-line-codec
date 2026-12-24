@@ -41,8 +41,9 @@ are. The caller vouches that each names one node, and the writer refuses a node
 of another scope and a label that the line formats cannot write.
 `LineWriter::new` encodes scope and label instead.
 
-Nesting follows the caller's configured budget, including depths above 32.
-The parser uses an explicit frame stack bounded by that budget; the writer
+Nesting follows the caller's configured budget, up to 128 levels. More count as
+128, because copying, comparing or dropping a triple term takes stack for every
+level. The parser uses an explicit frame stack bounded by that budget; the writer
 walks nested object terms without recursive calls. A value beyond the budget
 fails before delivery. This text-codec budget is independent of the structural
 model's Serde decoding limits. Callers also bound physical records and encoded

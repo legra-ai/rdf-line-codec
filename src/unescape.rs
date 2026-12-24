@@ -1,6 +1,6 @@
 //! In-place escape decoding for IRI, label and literal bodies.
 
-use crate::LineError;
+use crate::{LineError, SyntaxError};
 
 /// Decode `UCHAR` (and, in literals, `ECHAR`) escapes in place.
 ///
@@ -59,13 +59,13 @@ impl<'b> Decoder<'b> {
     /// Decode every escape; return the decoded length.
     fn run(mut self, literal: bool) -> Result<usize, LineError> {
         while self.read < self.bytes.len() {
-            let escape = *self.bytes.get(self.read + 1).ok_or(LineError::Syntax)?;
+            let escape = *self.bytes.get(self.read + 1).ok_or(SyntaxError::Escape)?;
             self.read += 2;
             match escape {
                 b'u' => self.code_point(4)?,
                 b'U' => self.code_point(8)?,
                 other if literal => self.push(&[Self::echar(other)?]),
-                _ => return Err(LineError::Syntax),
+                _ => return Err(SyntaxError::Escape.into()),
             }
             self.copy_run();
         }
@@ -82,7 +82,7 @@ impl<'b> Decoder<'b> {
             b'"' => b'"',
             b'\'' => b'\'',
             b'\\' => b'\\',
-            _ => return Err(LineError::Syntax),
+            _ => return Err(SyntaxError::Escape.into()),
         })
     }
 
@@ -90,14 +90,14 @@ impl<'b> Decoder<'b> {
         let digits = self
             .bytes
             .get(self.read..self.read + width)
-            .ok_or(LineError::Syntax)?;
+            .ok_or(SyntaxError::Escape)?;
         let mut code = 0u32;
         for &digit in digits {
-            let value = char::from(digit).to_digit(16).ok_or(LineError::Syntax)?;
+            let value = char::from(digit).to_digit(16).ok_or(SyntaxError::Escape)?;
             code = code * 16 + value;
         }
         self.read += width;
-        let character = char::from_u32(code).ok_or(LineError::Syntax)?;
+        let character = char::from_u32(code).ok_or(SyntaxError::Escape)?;
         let mut encoded = [0; 4];
         let encoded = character.encode_utf8(&mut encoded).as_bytes();
         self.push(encoded);

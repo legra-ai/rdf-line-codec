@@ -3,11 +3,13 @@
 use std::num::NonZeroUsize;
 
 use memory_budget::reader::{LengthHint, MemoryBudget, MemoryBudgetError};
-use rdf_structural_model::{DocumentPosition, Quad, Rdf11Quad, Rdf11Triple, Triple};
+use rdf_structural_model::{
+    DatatypeOrigin, DocumentPosition, Quad, Rdf11Quad, Rdf11Triple, Triple,
+};
 use tokio::io::AsyncRead;
 
-use crate::iri_anchor::IriAnchor;
-use crate::{LineError, LineSyntax, ReaderBuffers, RecordError, RecordReader};
+use crate::beside::Beside;
+use crate::{LentStatement, LineError, LineSyntax, ReaderBuffers, RecordError, RecordReader};
 
 /// Reads N-Triples or N-Quads statements whose text is borrowed from the
 /// read-ahead buffer: a term is never copied, and an escaped term is
@@ -21,7 +23,7 @@ pub struct LineReader<R> {
     syntax: LineSyntax,
     /// Set by an error in the document, which stops the reader.
     failed: bool,
-    anchor: IriAnchor,
+    beside: Beside,
 }
 
 impl<R: AsyncRead + Unpin> LineReader<R> {
@@ -46,7 +48,7 @@ impl<R: AsyncRead + Unpin> LineReader<R> {
             records: RecordReader::with_buffers(source, limit, buffers),
             syntax,
             failed: false,
-            anchor: IriAnchor::default(),
+            beside: Beside::default(),
         }
     }
 
@@ -98,7 +100,7 @@ impl<R: AsyncRead + Unpin> LineReader<R> {
         }
         let record = self.records.current_record_mut();
         self.syntax
-            .ntriple_beside(record, &mut self.anchor)
+            .ntriple_beside(record, &mut self.beside)
             .inspect_err(|_| self.failed = true)
     }
 
@@ -108,7 +110,7 @@ impl<R: AsyncRead + Unpin> LineReader<R> {
         }
         let record = self.records.current_record_mut();
         self.syntax
-            .nquad_beside(record, &mut self.anchor)
+            .nquad_beside(record, &mut self.beside)
             .inspect_err(|_| self.failed = true)
     }
 
@@ -120,7 +122,7 @@ impl<R: AsyncRead + Unpin> LineReader<R> {
         }
         let record = self.records.current_record_mut();
         self.syntax
-            .rdf11_ntriple_beside(record, &mut self.anchor)
+            .rdf11_ntriple_beside(record, &mut self.beside)
             .inspect_err(|_| self.failed = true)
     }
 
@@ -132,13 +134,74 @@ impl<R: AsyncRead + Unpin> LineReader<R> {
         }
         let record = self.records.current_record_mut();
         self.syntax
-            .rdf11_nquad_beside(record, &mut self.anchor)
+            .rdf11_nquad_beside(record, &mut self.beside)
             .inspect_err(|_| self.failed = true)
+    }
+
+    /// Whether the document wrote the datatype of the literal in the statement
+    /// returned last, or the syntax implied it. `None` without a literal. See
+    /// [`LentStatement::datatype_origin`], which answers while the statement
+    /// is still borrowed.
+    pub fn datatype_origin(&self) -> Option<DatatypeOrigin> {
+        self.beside.datatype.filter(|_| !self.failed)
+    }
+
+    /// As [`Self::next_ntriple`], with the origin of the datatype.
+    pub async fn lend_ntriple(&mut self) -> Result<Option<LentStatement<Triple<&str>>>, LineError> {
+        if !self.advance().await? {
+            return Ok(None);
+        }
+        let record = self.records.current_record_mut();
+        let parsed = self.syntax.ntriple_beside(record, &mut self.beside);
+        self.failed = parsed.is_err();
+        Ok(parsed?.map(|statement| LentStatement::new(statement, self.beside.datatype)))
+    }
+
+    /// As [`Self::next_nquad`], with the origin of the datatype.
+    pub async fn lend_nquad(&mut self) -> Result<Option<LentStatement<Quad<&str>>>, LineError> {
+        if !self.advance().await? {
+            return Ok(None);
+        }
+        let record = self.records.current_record_mut();
+        let parsed = self.syntax.nquad_beside(record, &mut self.beside);
+        self.failed = parsed.is_err();
+        Ok(parsed?.map(|statement| LentStatement::new(statement, self.beside.datatype)))
+    }
+
+    /// As [`Self::next_rdf11_ntriple`], with the origin of the datatype. Requires an RDF 1.1
+    /// configuration.
+    pub async fn lend_rdf11_ntriple(
+        &mut self,
+    ) -> Result<Option<LentStatement<Rdf11Triple<&str>>>, LineError> {
+        self.syntax.require_rdf11()?;
+        if !self.advance().await? {
+            return Ok(None);
+        }
+        let record = self.records.current_record_mut();
+        let parsed = self.syntax.rdf11_ntriple_beside(record, &mut self.beside);
+        self.failed = parsed.is_err();
+        Ok(parsed?.map(|statement| LentStatement::new(statement, self.beside.datatype)))
+    }
+
+    /// As [`Self::next_rdf11_nquad`], with the origin of the datatype. Requires an RDF 1.1
+    /// configuration.
+    pub async fn lend_rdf11_nquad(
+        &mut self,
+    ) -> Result<Option<LentStatement<Rdf11Quad<&str>>>, LineError> {
+        self.syntax.require_rdf11()?;
+        if !self.advance().await? {
+            return Ok(None);
+        }
+        let record = self.records.current_record_mut();
+        let parsed = self.syntax.rdf11_nquad_beside(record, &mut self.beside);
+        self.failed = parsed.is_err();
+        Ok(parsed?.map(|statement| LentStatement::new(statement, self.beside.datatype)))
     }
 
     /// Move to the next record that may hold a statement. A record that
     /// holds none is checked through the owned parser and skipped.
     async fn advance(&mut self) -> Result<bool, LineError> {
+        self.beside.datatype = None;
         if self.failed {
             return Err(LineError::Record(RecordError::Stopped));
         }

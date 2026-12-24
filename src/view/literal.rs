@@ -1,6 +1,8 @@
 //! Borrowed literals and language tags.
 
-use rdf_structural_model::{BaseDirection, LanguageTag, ModelError, RDF_LANG_STRING};
+use rdf_structural_model::{
+    BaseDirection, DatatypeOrigin, LanguageTag, ModelError, RDF_LANG_STRING, XSD_STRING,
+};
 
 use super::IriView;
 
@@ -38,6 +40,8 @@ impl<'a> LanguageView<'a> {
 pub(crate) enum LiteralAnnotation<'a> {
     /// `xsd:string`, which the syntax leaves out.
     String,
+    /// `xsd:string`, written out on request.
+    WrittenString,
     Datatype(IriView<'a>),
     Language(LanguageView<'a>),
     Directional(LanguageView<'a>, BaseDirection),
@@ -89,6 +93,26 @@ impl<'a> LiteralView<'a> {
         direction: BaseDirection,
     ) -> Self {
         Self::annotated(lexical, LiteralAnnotation::Directional(language, direction))
+    }
+
+    /// Write `xsd:string` out if `origin` is [`DatatypeOrigin::Written`]:
+    /// `"a"^^xsd:string` instead of `"a"`. By default, and with
+    /// [`DatatypeOrigin::Implied`] or `None`, it is left out. No other
+    /// literal changes. This takes what a reader's `datatype_origin` returns.
+    #[must_use]
+    pub fn with_datatype_origin(mut self, origin: impl Into<Option<DatatypeOrigin>>) -> Self {
+        let is_string = match self.annotation {
+            LiteralAnnotation::String | LiteralAnnotation::WrittenString => true,
+            LiteralAnnotation::Datatype(datatype) => datatype.as_str() == XSD_STRING,
+            LiteralAnnotation::Language(_) | LiteralAnnotation::Directional(..) => false,
+        };
+        if is_string {
+            self.annotation = match origin.into() {
+                Some(DatatypeOrigin::Written) => LiteralAnnotation::WrittenString,
+                Some(DatatypeOrigin::Implied) | None => LiteralAnnotation::String,
+            };
+        }
+        self
     }
 
     /// The exact lexical form, not escaped.

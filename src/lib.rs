@@ -29,10 +29,12 @@ impl std::error::Error for RecordError {
     }
 }
 
+mod beside;
 mod buffers;
 mod cursor;
 mod grammar;
 mod iri_anchor;
+mod lent;
 mod line_reader;
 mod literal_parts;
 mod owned;
@@ -42,9 +44,10 @@ mod syntax;
 mod term;
 mod unescape;
 pub use buffers::ReaderBuffers;
+pub use lent::LentStatement;
 pub use line_reader::LineReader;
 pub use memory_budget::reader::{LengthHint, MemoryBudget, MemoryBudgetError};
-pub use rdf_structural_model::DocumentPosition;
+pub use rdf_structural_model::{DatatypeOrigin, DocumentPosition};
 pub use record_reader::RecordReader;
 pub use syntax::{LineError, LineSyntax, RdfVersion, VersionAnnouncement};
 

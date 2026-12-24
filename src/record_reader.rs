@@ -3,7 +3,7 @@
 use std::num::{NonZeroU64, NonZeroUsize};
 
 use memory_budget::reader::{LengthHint, MemoryBudget, MemoryBudgetError};
-use rdf_structural_model::DocumentPosition;
+use rdf_structural_model::{DatatypeOrigin, DocumentPosition};
 use tokio::io::AsyncRead;
 
 use crate::read_ahead::ReadAhead;
@@ -42,6 +42,9 @@ pub struct RecordReader<R> {
     delivered: bool,
     after_cr: bool,
     pub(crate) stopped: bool,
+    /// How the literal of the statement parsed last from a record got its
+    /// datatype.
+    pub(crate) datatype: Option<DatatypeOrigin>,
 }
 
 /// Where the record found by one buffer scan lives.
@@ -84,6 +87,7 @@ impl<R: AsyncRead + Unpin> RecordReader<R> {
             delivered: false,
             after_cr: false,
             stopped: false,
+            datatype: None,
         }
     }
 
@@ -146,6 +150,14 @@ impl<R: AsyncRead + Unpin> RecordReader<R> {
     /// Read the next record. EOF can terminate a non-empty final record.
     pub async fn next_record(&mut self) -> Result<Option<&[u8]>, RecordError> {
         Ok(self.next_record_mut().await?.map(|record| &*record))
+    }
+
+    /// Whether the document wrote the datatype of the literal in the statement
+    /// that [`LineSyntax`](crate::LineSyntax) returned last from this reader,
+    /// or the syntax implied it. `None` without a literal. See
+    /// [`LentStatement::datatype_origin`](crate::LentStatement::datatype_origin).
+    pub const fn datatype_origin(&self) -> Option<DatatypeOrigin> {
+        self.datatype
     }
 
     /// Read the next record, lending it mutably so that a parser can

@@ -22,6 +22,15 @@ is validated from its path on. Nothing is allocated per statement. The
 `parse_*_in_place` methods lend from a caller's mutable record the same way;
 the owned `parse_*` and `LineSyntax::next_*` methods copy the lent value.
 
+RDF counts `"a"` and `"a"^^xsd:string` as one term. For applications that keep
+them apart, `LineReader::lend_ntriple` and `lend_nquad` return the statement with
+a `DatatypeOrigin`: `Written`, `Implied`, or `None` without a literal.
+`LineReader::datatype_origin` and `RecordReader::datatype_origin` answer the same
+for the statement returned last. One answer is enough, because a statement has at
+most one literal: its object, or the object of its innermost triple term. The
+writers leave `xsd:string` out unless the statement says otherwise:
+`QuadView::from(&quad).with_datatype_origin(origin)`.
+
 `LineReader::error_position` is the byte offset and line at which the record
 that failed starts, and `RecordReader::record_position` the same for any record
 lent. A lone CR ends a record but does not count as a line. Neither depends on

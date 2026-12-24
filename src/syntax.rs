@@ -3,8 +3,8 @@ use rdf_structural_model::{Quad, Rdf11Quad, Rdf11Triple, Triple};
 use tokio::io::AsyncRead;
 
 use crate::RecordError;
+use crate::beside::Beside;
 use crate::cursor::RecordCursor;
-use crate::iri_anchor::IriAnchor;
 use crate::literal_parts::ImpliedDatatypes;
 use crate::owned::IntoOwned;
 use crate::record_reader::RecordReader;
@@ -82,15 +82,15 @@ impl LineSyntax {
         &'a self,
         record: &'a mut [u8],
     ) -> Result<Option<Triple<&'a str>>, LineError> {
-        self.ntriple_beside(record, &mut IriAnchor::default())
+        self.ntriple_beside(record, &mut Beside::default())
     }
 
     pub(crate) fn ntriple_beside<'a>(
         &'a self,
         record: &'a mut [u8],
-        anchor: &mut IriAnchor,
+        beside: &mut Beside,
     ) -> Result<Option<Triple<&'a str>>, LineError> {
-        let Some(mut input) = self.statement(record, anchor)? else {
+        let Some(mut input) = self.statement(record, beside)? else {
             return Ok(None);
         };
         let triple = self.triple(&mut input)?;
@@ -104,15 +104,15 @@ impl LineSyntax {
         &'a self,
         record: &'a mut [u8],
     ) -> Result<Option<Quad<&'a str>>, LineError> {
-        self.nquad_beside(record, &mut IriAnchor::default())
+        self.nquad_beside(record, &mut Beside::default())
     }
 
     pub(crate) fn nquad_beside<'a>(
         &'a self,
         record: &'a mut [u8],
-        anchor: &mut IriAnchor,
+        beside: &mut Beside,
     ) -> Result<Option<Quad<&'a str>>, LineError> {
-        let Some(mut input) = self.statement(record, anchor)? else {
+        let Some(mut input) = self.statement(record, beside)? else {
             return Ok(None);
         };
         let triple = self.triple(&mut input)?;
@@ -127,15 +127,15 @@ impl LineSyntax {
         &'a self,
         record: &'a mut [u8],
     ) -> Result<Option<Rdf11Triple<&'a str>>, LineError> {
-        self.rdf11_ntriple_beside(record, &mut IriAnchor::default())
+        self.rdf11_ntriple_beside(record, &mut Beside::default())
     }
 
     pub(crate) fn rdf11_ntriple_beside<'a>(
         &'a self,
         record: &'a mut [u8],
-        anchor: &mut IriAnchor,
+        beside: &mut Beside,
     ) -> Result<Option<Rdf11Triple<&'a str>>, LineError> {
-        let Some(mut input) = self.rdf11_statement(record, anchor)? else {
+        let Some(mut input) = self.rdf11_statement(record, beside)? else {
             return Ok(None);
         };
         let triple = self.rdf11_triple(&mut input)?;
@@ -149,15 +149,15 @@ impl LineSyntax {
         &'a self,
         record: &'a mut [u8],
     ) -> Result<Option<Rdf11Quad<&'a str>>, LineError> {
-        self.rdf11_nquad_beside(record, &mut IriAnchor::default())
+        self.rdf11_nquad_beside(record, &mut Beside::default())
     }
 
     pub(crate) fn rdf11_nquad_beside<'a>(
         &'a self,
         record: &'a mut [u8],
-        anchor: &mut IriAnchor,
+        beside: &mut Beside,
     ) -> Result<Option<Rdf11Quad<&'a str>>, LineError> {
-        let Some(mut input) = self.rdf11_statement(record, anchor)? else {
+        let Some(mut input) = self.rdf11_statement(record, beside)? else {
             return Ok(None);
         };
         let triple = self.rdf11_triple(&mut input)?;
@@ -200,8 +200,8 @@ impl LineSyntax {
         &self,
         reader: &mut RecordReader<R>,
     ) -> Result<Option<Triple>, LineError> {
-        next_value(reader, |record| {
-            self.parse_ntriple_in_place(record)?
+        next_value(reader, |record, beside| {
+            self.ntriple_beside(record, beside)?
                 .map(IntoOwned::into_owned)
                 .transpose()
         })
@@ -212,8 +212,8 @@ impl LineSyntax {
         &self,
         reader: &mut RecordReader<R>,
     ) -> Result<Option<Quad>, LineError> {
-        next_value(reader, |record| {
-            self.parse_nquad_in_place(record)?
+        next_value(reader, |record, beside| {
+            self.nquad_beside(record, beside)?
                 .map(IntoOwned::into_owned)
                 .transpose()
         })
@@ -225,8 +225,8 @@ impl LineSyntax {
         reader: &mut RecordReader<R>,
     ) -> Result<Option<Rdf11Triple>, LineError> {
         self.require_rdf11()?;
-        next_value(reader, |record| {
-            self.parse_rdf11_ntriple_in_place(record)?
+        next_value(reader, |record, beside| {
+            self.rdf11_ntriple_beside(record, beside)?
                 .map(IntoOwned::into_owned)
                 .transpose()
         })
@@ -238,8 +238,8 @@ impl LineSyntax {
         reader: &mut RecordReader<R>,
     ) -> Result<Option<Rdf11Quad>, LineError> {
         self.require_rdf11()?;
-        next_value(reader, |record| {
-            self.parse_rdf11_nquad_in_place(record)?
+        next_value(reader, |record, beside| {
+            self.rdf11_nquad_beside(record, beside)?
                 .map(IntoOwned::into_owned)
                 .transpose()
         })
@@ -254,7 +254,7 @@ impl LineSyntax {
     ) -> Result<Option<VersionAnnouncement>, LineError> {
         self.version_announcement(&mut RecordCursor::new(
             &mut record.to_vec(),
-            &mut IriAnchor::default(),
+            &mut Beside::default(),
         )?)
     }
 
@@ -263,9 +263,9 @@ impl LineSyntax {
     fn statement<'a, 'm>(
         &self,
         record: &'a mut [u8],
-        anchor: &'m mut IriAnchor,
+        beside: &'m mut Beside,
     ) -> Result<Option<RecordCursor<'a, 'm>>, LineError> {
-        let mut input = RecordCursor::new(record, anchor)?;
+        let mut input = RecordCursor::new(record, beside)?;
         if input.is_ignored() || self.version_announcement(&mut input)?.is_some() {
             return Ok(None);
         }
@@ -275,8 +275,8 @@ impl LineSyntax {
     /// Check a record that holds no statement: blank, a comment, or a
     /// version announcement.
     pub(crate) fn check_non_statement(&self, record: &mut [u8]) -> Result<(), LineError> {
-        let mut anchor = IriAnchor::default();
-        let mut input = RecordCursor::new(record, &mut anchor)?;
+        let mut beside = Beside::default();
+        let mut input = RecordCursor::new(record, &mut beside)?;
         if input.is_ignored() || self.version_announcement(&mut input)?.is_some() {
             Ok(())
         } else {
@@ -287,10 +287,10 @@ impl LineSyntax {
     fn rdf11_statement<'a, 'm>(
         &self,
         record: &'a mut [u8],
-        anchor: &'m mut IriAnchor,
+        beside: &'m mut Beside,
     ) -> Result<Option<RecordCursor<'a, 'm>>, LineError> {
         self.require_rdf11()?;
-        let input = RecordCursor::new(record, anchor)?;
+        let input = RecordCursor::new(record, beside)?;
         Ok((!input.is_ignored()).then_some(input))
     }
 
@@ -332,15 +332,20 @@ impl LineSyntax {
 /// syntax error.
 async fn next_value<R: AsyncRead + Unpin, T>(
     reader: &mut RecordReader<R>,
-    mut parse: impl FnMut(&mut [u8]) -> Result<Option<T>, LineError>,
+    mut parse: impl FnMut(&mut [u8], &mut Beside) -> Result<Option<T>, LineError>,
 ) -> Result<Option<T>, LineError> {
+    let mut beside = Beside::default();
+    reader.datatype = None;
     loop {
         let Some(record) = reader.next_record_mut().await.map_err(LineError::Record)? else {
             return Ok(None);
         };
-        match parse(record) {
+        match parse(record, &mut beside) {
             Ok(None) => {}
-            Ok(value) => return Ok(value),
+            Ok(value) => {
+                reader.datatype = beside.datatype;
+                return Ok(value);
+            }
             Err(error) => {
                 reader.stopped = true;
                 return Err(error);

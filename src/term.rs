@@ -2,8 +2,8 @@
 
 use rdf_structural_model::Term;
 
+use crate::beside::Beside;
 use crate::cursor::RecordCursor;
-use crate::iri_anchor::IriAnchor;
 use crate::owned::IntoOwned;
 use crate::{LineError, LineSyntax};
 
@@ -44,8 +44,8 @@ impl LineSyntax {
         &'a self,
         text: &'a mut [u8],
     ) -> Result<Term<&'a str>, LineError> {
-        let mut anchor = IriAnchor::default();
-        let mut input = RecordCursor::new(text, &mut anchor)?;
+        let mut beside = Beside::default();
+        let mut input = RecordCursor::new(text, &mut beside)?;
         let term = self.term(&mut input)?;
         input.finish_term()?;
         Ok(term)

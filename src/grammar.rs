@@ -2,8 +2,8 @@
 
 use iri_rfc3987::Iri;
 use rdf_structural_model::{
-    BaseDirection, BlankNodeId, GraphName, LanguageTag, Rdf11Term, Rdf11Triple, Subject, Term,
-    Triple,
+    BaseDirection, BlankNodeId, DatatypeOrigin, GraphName, LanguageTag, Rdf11Term, Rdf11Triple,
+    Subject, Term, Triple,
 };
 use rdf_winnow::LangDirection;
 
@@ -137,6 +137,7 @@ impl LineSyntax {
         input: &mut RecordCursor<'a, '_>,
     ) -> Result<LiteralParts<'a>, LineError> {
         let value = input.string()?;
+        input.datatype(DatatypeOrigin::Implied);
         if self.version == RdfVersion::V12 {
             input.space();
         }
@@ -145,6 +146,7 @@ impl LineSyntax {
             if self.version == RdfVersion::V12 {
                 input.space();
             }
+            input.datatype(DatatypeOrigin::Written);
             return Ok(LiteralParts::Typed(value, input.iri()?));
         }
         if input.first() != Some(b'@') {

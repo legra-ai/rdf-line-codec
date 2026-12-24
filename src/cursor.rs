@@ -1,11 +1,12 @@
 //! A cursor over one record that lends its terms in place.
 
 use iri_rfc3987::Iri;
+use rdf_structural_model::DatatypeOrigin;
 use rdf_winnow::{Delimited, Input, LangDirection, RdfResult, blank_node_label, lang_tag};
 use winnow::stream::StreamIsPartial;
 
 use crate::LineError;
-use crate::iri_anchor::IriAnchor;
+use crate::beside::Beside;
 use crate::unescape::Unescape;
 
 /// The unread rest of a record whose bytes were checked to be UTF-8 once,
@@ -16,7 +17,7 @@ use crate::unescape::Unescape;
 /// than its spelling. No term is copied or checked for UTF-8 again.
 pub(crate) struct RecordCursor<'a, 'm> {
     rest: &'a mut [u8],
-    anchor: &'m mut IriAnchor,
+    beside: &'m mut Beside,
 }
 
 /// A language tag and optional base direction, borrowed from the record.
@@ -27,13 +28,14 @@ pub(crate) struct LangSuffix<'a> {
 
 impl<'a, 'm> RecordCursor<'a, 'm> {
     /// Check the whole record once and skip leading white space.
-    pub(crate) fn new(record: &'a mut [u8], anchor: &'m mut IriAnchor) -> Result<Self, LineError> {
+    pub(crate) fn new(record: &'a mut [u8], beside: &'m mut Beside) -> Result<Self, LineError> {
+        beside.datatype = None;
         if memchr::memchr2(b'\n', b'\r', record).is_some() || str::from_utf8(record).is_err() {
             return Err(LineError::Syntax);
         }
         let mut cursor = Self {
             rest: record,
-            anchor,
+            beside,
         };
         cursor.space();
         Ok(cursor)
@@ -93,7 +95,12 @@ impl<'a, 'm> RecordCursor<'a, 'm> {
 
     pub(crate) fn iri(&mut self) -> Result<Iri<&'a str>, LineError> {
         let body = self.delimited(Delimited::iri_ref)?.unescape(false)?;
-        self.anchor.parse(body)
+        self.beside.anchor.parse(body)
+    }
+
+    /// Note how the literal just read got its datatype.
+    pub(crate) fn datatype(&mut self, origin: DatatypeOrigin) {
+        self.beside.datatype = Some(origin);
     }
 
     pub(crate) fn blank_label(&mut self) -> Result<&'a str, LineError> {

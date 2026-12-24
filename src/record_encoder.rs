@@ -250,6 +250,7 @@ impl<O: RecordOutput> RecordEncoder<'_, O> {
         self.lexical(literal.lexical())?;
         match literal.annotation() {
             LiteralAnnotation::String => Ok(()),
+            LiteralAnnotation::WrittenString => self.framed(b"^^<", XSD_STRING.as_bytes(), b">"),
             LiteralAnnotation::Datatype(datatype) => {
                 let datatype = datatype.as_str().as_bytes();
                 if same_bytes(datatype, XSD_STRING.as_bytes()) {

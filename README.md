@@ -153,7 +153,8 @@ fill a buffer per 1,024 statements, and the other writers write to the sink.
 read-ahead buffer may take. The budget changes speed and memory, never which
 records are read or when one is returned: a record is returned as soon as its
 bytes have arrived, whatever the size of the buffer. A record that spans two
-reads is assembled in a buffer of its own, within the record limit.
+reads is assembled in a buffer of its own, which grows by a quarter or more
+when it is full, and never beyond the record limit.
 
 ```rust
 use std::num::NonZeroUsize;

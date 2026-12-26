@@ -12,4 +12,6 @@ pub(crate) struct Beside {
     /// How the literal of the last statement got its datatype; `None`
     /// without a literal.
     pub(crate) datatype: Option<DatatypeOrigin>,
+    /// The length of the comment at the end of the record, from its `#` on.
+    pub(crate) comment: Option<usize>,
 }

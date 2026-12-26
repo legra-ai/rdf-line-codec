@@ -9,7 +9,10 @@ use rdf_structural_model::{
 use tokio::io::AsyncRead;
 
 use crate::beside::Beside;
-use crate::{LentStatement, LineError, LineSyntax, ReaderBuffers, RecordError, RecordReader};
+use crate::comments::Comments;
+use crate::{
+    LentStatement, LineComment, LineError, LineSyntax, ReaderBuffers, RecordError, RecordReader,
+};
 
 /// Reads N-Triples or N-Quads statements whose text is borrowed from the
 /// read-ahead buffer: a term is never copied, and an escaped term is
@@ -27,6 +30,8 @@ pub struct LineReader<R> {
     /// Set by an error in the document, which stops the reader.
     failed: bool,
     beside: Beside,
+    /// `None` for a reader that skips them.
+    comments: Option<Comments>,
 }
 
 impl<R: AsyncRead + Unpin> LineReader<R> {
@@ -52,6 +57,7 @@ impl<R: AsyncRead + Unpin> LineReader<R> {
             syntax,
             failed: false,
             beside: Beside::default(),
+            comments: None,
         }
     }
 
@@ -71,6 +77,33 @@ impl<R: AsyncRead + Unpin> LineReader<R> {
     pub fn with_length_hint(mut self, length: LengthHint) -> Self {
         self.records = self.records.with_length_hint(length);
         self
+    }
+
+    /// Keep the comments, for [`Self::take_comments`]. Those that are not taken
+    /// may hold `limit` bytes; more of them stop the reader with
+    /// [`LineError::CommentLimit`].
+    #[must_use]
+    pub fn with_comments(mut self, limit: NonZeroUsize) -> Self {
+        self.comments = Some(Comments::new(limit));
+        self
+    }
+
+    /// Take the comments that were read since the last call, in the order of
+    /// the document. After each statement these are the ones between the
+    /// statement before it and this one, and the one on its line. There are
+    /// none without [`Self::with_comments`].
+    pub fn take_comments(&mut self) -> Vec<LineComment> {
+        let Some(comments) = &mut self.comments else {
+            return Vec::new();
+        };
+        let mut taken = comments.take();
+        // It goes to the caller at once, so only the limit of a record counts.
+        if let Some(length) = self.beside.comment.take() {
+            let start = self.records.record_position();
+            let record = self.records.current_record_mut();
+            taken.push(LineComment::new(record, length, start, true));
+        }
+        taken
     }
 
     /// Drop the source and everything read from it, and keep the
@@ -201,6 +234,16 @@ impl<R: AsyncRead + Unpin> LineReader<R> {
         Ok(parsed?.map(|statement| LentStatement::new(statement, self.beside.datatype)))
     }
 
+    /// Keep the comment on the line of the statement that was read last.
+    fn keep_beside(&mut self) -> Result<(), LineError> {
+        let length = self.beside.comment.take();
+        let (Some(length), Some(comments)) = (length, &mut self.comments) else {
+            return Ok(());
+        };
+        let start = self.records.record_position();
+        comments.add(self.records.current_record_mut(), length, start, true)
+    }
+
     /// Move to the next record that may hold a statement. A record that
     /// holds none is checked through the owned parser and skipped.
     async fn advance(&mut self) -> Result<bool, LineError> {
@@ -208,6 +251,7 @@ impl<R: AsyncRead + Unpin> LineReader<R> {
         if self.failed {
             return Err(LineError::Record(RecordError::Stopped));
         }
+        self.keep_beside().inspect_err(|_| self.failed = true)?;
         loop {
             let next = self.records.next_record_mut().await.map_err(|error| {
                 self.failed = matches!(error, RecordError::TooLong { .. });
@@ -219,9 +263,22 @@ impl<R: AsyncRead + Unpin> LineReader<R> {
             if Self::may_hold_statement(record) {
                 return Ok(true);
             }
-            if let Err(error) = self.syntax.check_non_statement(record) {
+            let is_blank = record.trim_ascii().is_empty();
+            if let Err(error) = self.syntax.check_non_statement(record, &mut self.beside) {
                 self.failed = true;
                 return Err(error);
+            }
+            let length = self.beside.comment.take();
+            let Some(comments) = &mut self.comments else {
+                continue;
+            };
+            if is_blank {
+                comments.detach();
+            } else if let Some(length) = length {
+                let start = self.records.record_position();
+                let record = self.records.current_record_mut();
+                let kept = comments.add(record, length, start, false);
+                kept.inspect_err(|_| self.failed = true)?;
             }
         }
     }

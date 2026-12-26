@@ -18,6 +18,9 @@ use crate::{LentStatement, LineError, LineSyntax, ReaderBuffers, RecordError, Re
 /// Memory stays bounded by the read-ahead buffer and the record limit;
 /// the source is read only when the buffered bytes hold no complete
 /// record. An I/O, limit or syntax error stops the reader.
+///
+/// One byte order mark at the very start of the source is skipped, as
+/// [`RecordReader`] does.
 pub struct LineReader<R> {
     records: RecordReader<R>,
     syntax: LineSyntax,

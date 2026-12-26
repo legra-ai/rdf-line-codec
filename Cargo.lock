@@ -1384,7 +1384,7 @@ dependencies = [
 
 [[package]]
 name = "rdf-line-codec"
-version = "0.0.29"
+version = "0.0.30"
 dependencies = [
  "borrow-or-share",
  "futures-util",

@@ -31,6 +31,7 @@ impl std::error::Error for RecordError {
 
 mod beside;
 mod buffers;
+mod comments;
 mod cursor;
 mod grammar;
 mod iri_anchor;
@@ -46,6 +47,7 @@ mod syntax_error;
 mod term;
 mod unescape;
 pub use buffers::ReaderBuffers;
+pub use comments::LineComment;
 pub use lent::LentStatement;
 pub use line_reader::LineReader;
 pub use memory_budget::reader::{LengthHint, MemoryBudget, MemoryBudgetError};

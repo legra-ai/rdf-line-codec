@@ -35,6 +35,10 @@ pub enum LineError {
         limit: usize,
     },
     UnsupportedVersion(String),
+    /// See [`LineReader::with_comments`](crate::LineReader::with_comments).
+    CommentLimit {
+        limit: usize,
+    },
 }
 
 impl std::fmt::Display for LineError {
@@ -43,6 +47,9 @@ impl std::fmt::Display for LineError {
             Self::Record(error) => error.fmt(f),
             Self::Syntax(reason) => write!(f, "invalid RDF line record: {reason}"),
             Self::UnsupportedVersion(version) => write!(f, "unsupported RDF version {version:?}"),
+            Self::CommentLimit { limit } => {
+                write!(f, "comments between two statements exceed {limit} bytes")
+            }
             Self::NestingLimit { limit } => write!(f, "triple term nesting exceeds {limit}"),
         }
     }
@@ -286,9 +293,12 @@ impl LineSyntax {
 
     /// Check a record that holds no statement: blank, a comment, or a
     /// version announcement.
-    pub(crate) fn check_non_statement(&self, record: &mut [u8]) -> Result<(), LineError> {
-        let mut beside = Beside::default();
-        let mut input = RecordCursor::new(record, &mut beside)?;
+    pub(crate) fn check_non_statement(
+        &self,
+        record: &mut [u8],
+        beside: &mut Beside,
+    ) -> Result<(), LineError> {
+        let mut input = RecordCursor::new(record, beside)?;
         if input.is_ignored() || self.version_announcement(&mut input)?.is_some() {
             Ok(())
         } else {
@@ -302,7 +312,7 @@ impl LineSyntax {
         beside: &'m mut Beside,
     ) -> Result<Option<RecordCursor<'a, 'm>>, LineError> {
         self.require_rdf11()?;
-        let input = RecordCursor::new(record, beside)?;
+        let mut input = RecordCursor::new(record, beside)?;
         Ok((!input.is_ignored()).then_some(input))
     }
 

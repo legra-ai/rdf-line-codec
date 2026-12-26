@@ -30,6 +30,7 @@ impl<'a, 'm> RecordCursor<'a, 'm> {
     /// Check the whole record once and skip leading white space.
     pub(crate) fn new(record: &'a mut [u8], beside: &'m mut Beside) -> Result<Self, LineError> {
         beside.datatype = None;
+        beside.comment = None;
         if memchr::memchr2(b'\n', b'\r', record).is_some() {
             return Err(SyntaxError::LineEnding.into());
         }
@@ -53,8 +54,15 @@ impl<'a, 'm> RecordCursor<'a, 'm> {
     }
 
     /// Nothing but an optional comment is left.
-    pub(crate) fn is_ignored(&self) -> bool {
-        matches!(self.first(), None | Some(b'#'))
+    pub(crate) fn is_ignored(&mut self) -> bool {
+        match self.first() {
+            None => true,
+            Some(b'#') => {
+                self.beside.comment = Some(self.rest.len());
+                true
+            }
+            Some(_) => false,
+        }
     }
 
     pub(crate) fn space(&mut self) {

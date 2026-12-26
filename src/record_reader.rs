@@ -275,19 +275,74 @@ impl<R: AsyncRead + Unpin> RecordReader<R> {
             if self.record.is_empty() {
                 self.record_start = self.before + self.position as u64;
             }
-            self.record.reserve_exact(count);
-            self.record.extend_from_slice(bytes);
-            self.position += count;
+            self.assemble(count);
             return Ok(Found::Pending);
         };
         self.after_cr = bytes[end] == b'\r';
         if self.record.is_empty() {
             return Ok(Found::Buffered(count));
         }
-        self.record.reserve_exact(count);
-        self.record.extend_from_slice(&bytes[..count]);
-        self.position += count + 1;
+        self.assemble(count);
+        self.position += 1;
         self.delivered = true;
         Ok(Found::Assembled)
+    }
+
+    /// Move the next `count` bytes of the buffer to the record, which has
+    /// room for them within the limit.
+    ///
+    /// The record buffer grows by a quarter or more, so that a record that
+    /// spans many refills is not copied for each of them. It never takes
+    /// more than the limit.
+    fn assemble(&mut self, count: usize) {
+        let length = self.record.len();
+        let needed = length + count;
+        if needed > self.record.capacity() {
+            let room = (length + length / 4).max(needed).min(self.limit);
+            self.record.reserve_exact(room - length);
+        }
+        let bytes = &self.buffer[self.position..self.position + count];
+        self.record.extend_from_slice(bytes);
+        self.position += count;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Found, NonZeroUsize, RecordReader};
+
+    /// Reads one record of `length` bytes that has the limit `limit`:
+    /// how many bytes moved to a larger buffer, and the largest buffer.
+    async fn assembled(length: usize, limit: usize) -> (usize, usize) {
+        let text = "x".repeat(length);
+        let mut reader = RecordReader::new(text.as_bytes(), NonZeroUsize::new(limit).unwrap());
+        let mut moved = 0;
+        loop {
+            let (held, room) = (reader.record.len(), reader.record.capacity());
+            let found = reader.scan().await.unwrap();
+            if reader.record.capacity() != room {
+                moved += held;
+            }
+            if matches!(found, Found::Assembled) {
+                assert_eq!(reader.record, text.as_bytes());
+                return (moved, reader.record.capacity());
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn a_long_record_is_copied_in_proportion_to_its_length() {
+        for length in [10_000, 1 << 20, 8 << 20] {
+            let (moved, room) = assembled(length, usize::MAX).await;
+            assert!(moved <= 5 * length, "{moved} of {length} bytes");
+            assert!(room <= length + length / 4 + 1024, "{room} for {length}");
+        }
+    }
+
+    #[tokio::test]
+    async fn the_record_buffer_takes_no_more_than_the_limit() {
+        for length in [1025, 5_000, 100_000] {
+            assert_eq!(assembled(length, length).await.1, length);
+        }
     }
 }

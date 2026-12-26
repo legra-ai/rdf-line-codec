@@ -92,3 +92,12 @@ async fn too_many_comments_are_an_error() {
     assert!(matches!(error, LineError::CommentLimit { limit: 1000 }));
     assert!(reader.error_position().is_some());
 }
+
+/// The mark takes no column of the text, but its bytes count.
+#[tokio::test]
+async fn a_comment_after_a_byte_order_mark() {
+    let read = read(reader("\u{FEFF}# top\n")).await.concat();
+    assert_eq!(read.len(), 1);
+    assert_eq!(read[0].text(), " top");
+    assert_eq!(read[0].position().byte_offset(), 3);
+}

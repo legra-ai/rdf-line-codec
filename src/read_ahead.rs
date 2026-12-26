@@ -57,13 +57,18 @@ impl ReadAhead {
         self.next = first.max(self.bytes.len()).min(self.max);
     }
 
-    /// Replace the buffer's contents with one read from `source`.
+    /// Replace the buffer's contents after the first `held` bytes with one
+    /// read from `source`. Only the start of a document is held, in a buffer
+    /// that has its planned size already.
     pub(crate) async fn refill<R: AsyncRead + Unpin>(
         &mut self,
         source: &mut R,
+        held: usize,
     ) -> io::Result<usize> {
-        self.resize();
-        let count = source.read(&mut self.bytes).await?;
+        if held == 0 {
+            self.resize();
+        }
+        let count = source.read(&mut self.bytes[held..]).await?;
         if count == self.next {
             // The source may have had more to give.
             self.next = (2 * count).min(self.max);

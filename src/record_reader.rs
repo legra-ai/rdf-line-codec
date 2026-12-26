@@ -4,6 +4,7 @@ use std::num::{NonZeroU64, NonZeroUsize};
 
 use memory_budget::reader::{LengthHint, MemoryBudget, MemoryBudgetError};
 use rdf_structural_model::{DatatypeOrigin, DocumentPosition};
+use rdf_winnow::ByteOrderMark;
 use tokio::io::AsyncRead;
 
 use crate::read_ahead::ReadAhead;
@@ -17,6 +18,10 @@ use crate::{ReaderBuffers, RecordError};
 /// that spans buffer refills is assembled in a separate record buffer.
 /// Dropping a pending call retains any bytes already consumed. An I/O or
 /// limit error stops the reader.
+///
+/// One byte order mark at the very start of the source is skipped. It is no
+/// part of the first record, but it counts in positions, which are those in
+/// the source.
 pub struct RecordReader<R> {
     source: R,
     // bounded: the memory budget.
@@ -31,6 +36,9 @@ pub struct RecordReader<R> {
     position: usize,
     /// End of the bytes read into `buffer`.
     filled: usize,
+    /// How many bytes `buffer` holds of a start that may be a byte order
+    /// mark; `None` once the document has begun.
+    opening: Option<usize>,
     // bounded: never longer than `limit`.
     record: Vec<u8>,
     /// Where the document holds the start of `record`.
@@ -80,6 +88,7 @@ impl<R: AsyncRead + Unpin> RecordReader<R> {
             line_feeds: 0,
             position: 0,
             filled: 0,
+            opening: Some(0),
             record: buffers.record,
             record_start: 0,
             limit: limit.get(),
@@ -205,15 +214,39 @@ impl<R: AsyncRead + Unpin> RecordReader<R> {
             self.before += self.filled as u64;
             self.position = 0;
             self.filled = 0;
-            match self.buffer.refill(&mut self.source).await {
-                Ok(count) => self.filled = count,
-                Err(error) => {
-                    self.stopped = true;
-                    return Err(RecordError::Io(error));
+            loop {
+                let held = self.opening.unwrap_or(0);
+                match self.buffer.refill(&mut self.source, held).await {
+                    Ok(count) if self.begins(held + count, count == 0) => break,
+                    Ok(_) => {}
+                    Err(error) => {
+                        self.stopped = true;
+                        return Err(RecordError::Io(error));
+                    }
                 }
             }
         }
         Ok(())
+    }
+
+    /// Take the `filled` bytes of the buffer, after a byte order mark if they
+    /// start the document with one. `false` when the document has more bytes
+    /// and they are needed first: these may be a part of a mark, or are all
+    /// of one.
+    #[inline]
+    fn begins(&mut self, filled: usize, complete: bool) -> bool {
+        if self.opening.is_some() {
+            let skip = ByteOrderMark::skip(&self.buffer[..filled], complete);
+            let skip = skip.unwrap_or(filled);
+            if skip == filled && !complete {
+                self.opening = Some(filled);
+                return false;
+            }
+            self.opening = None;
+            self.position = skip;
+        }
+        self.filled = filled;
+        true
     }
 
     /// Fill the buffer once and look for the end of the current record.

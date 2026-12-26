@@ -10,6 +10,7 @@ use tokio::io::AsyncRead;
 
 use crate::beside::Beside;
 use crate::comments::Comments;
+use crate::owned::IntoOwned;
 use crate::{
     LentStatement, LineComment, LineError, LineSyntax, ReaderBuffers, RecordError, RecordReader,
 };
@@ -148,6 +149,20 @@ impl<R: AsyncRead + Unpin> LineReader<R> {
         self.syntax
             .nquad_beside(record, &mut self.beside)
             .inspect_err(|_| self.failed = true)
+    }
+
+    /// As [`Self::next_ntriple`], for a caller that keeps the statement: it owns
+    /// its text.
+    pub async fn next_owned_ntriple(&mut self) -> Result<Option<Triple>, LineError> {
+        let triple = self.next_ntriple().await?;
+        triple.map(IntoOwned::into_owned).transpose()
+    }
+
+    /// As [`Self::next_nquad`], for a caller that keeps the statement: it owns
+    /// its text.
+    pub async fn next_owned_nquad(&mut self) -> Result<Option<Quad>, LineError> {
+        let quad = self.next_nquad().await?;
+        quad.map(IntoOwned::into_owned).transpose()
     }
 
     /// Requires an RDF 1.1 configuration.

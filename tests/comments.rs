@@ -101,3 +101,25 @@ async fn a_comment_after_a_byte_order_mark() {
     assert_eq!(read[0].text(), " top");
     assert_eq!(read[0].position().byte_offset(), 3);
 }
+
+/// The comments can still be taken after an owned statement.
+#[tokio::test]
+async fn owned_statements_have_their_comments_too() {
+    let lines = [
+        "_:x <urn:p> \"a\\tb\"@en--ltr <urn:g> . # one",
+        "<urn:a> <urn:p> <<( _:x <urn:q> \"no\" )>> .",
+    ];
+    let source = lines.join("\n");
+    let mut quads = reader(&source);
+    let mut triples = reader(lines[1]);
+    let other = reader("");
+    let syntax = other.syntax();
+    for (line, comments) in lines.iter().zip([1, 0]) {
+        let quad = quads.next_owned_nquad().await.unwrap();
+        assert_eq!(quads.take_comments().len(), comments);
+        assert_eq!(quad, syntax.parse_nquad(line.as_bytes()).unwrap());
+    }
+    assert_eq!(quads.next_owned_nquad().await.unwrap(), None);
+    let triple = triples.next_owned_ntriple().await.unwrap();
+    assert_eq!(triple, syntax.parse_ntriple(lines[1].as_bytes()).unwrap());
+}

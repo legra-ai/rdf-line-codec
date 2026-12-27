@@ -27,13 +27,19 @@ pub(crate) struct LangSuffix<'a> {
 }
 
 impl<'a, 'm> RecordCursor<'a, 'm> {
-    /// Check the whole record once and skip leading white space.
+    /// Check that `record` is one line, as every record of a reader is.
+    pub(crate) fn one_line(record: &mut [u8]) -> Result<&mut [u8], SyntaxError> {
+        match memchr::memchr2(b'\n', b'\r', record) {
+            None => Ok(record),
+            Some(_) => Err(SyntaxError::LineEnding),
+        }
+    }
+
+    /// Check the encoding of a whole record of [one line](Self::one_line)
+    /// once and skip leading white space.
     pub(crate) fn new(record: &'a mut [u8], beside: &'m mut Beside) -> Result<Self, LineError> {
         beside.datatype = None;
         beside.comment = None;
-        if memchr::memchr2(b'\n', b'\r', record).is_some() {
-            return Err(SyntaxError::LineEnding.into());
-        }
         if str::from_utf8(record).is_err() {
             return Err(SyntaxError::Encoding.into());
         }
@@ -147,9 +153,32 @@ impl<'a, 'm> RecordCursor<'a, 'm> {
 
     /// The decoded body of a double-quoted string.
     pub(crate) fn string(&mut self) -> Result<&'a str, LineError> {
-        let token =
-            Delimited::short_string(self.rest, b'"').ok_or(SyntaxError::UnterminatedString)?;
-        self.body(&token).unescape(true)
+        let (end, has_escapes) = self.string_end().ok_or(SyntaxError::UnterminatedString)?;
+        let body = &mut self.split(end + 1)[1..end];
+        if has_escapes {
+            body.unescape(true)
+        } else {
+            Ok(body.text())
+        }
+    }
+
+    /// Where the quote is that ends the string at the front, and whether a
+    /// backslash comes before it. A record is one line, so no line ending is looked
+    /// for.
+    fn string_end(&self) -> Option<(usize, bool)> {
+        if self.first() != Some(b'"') {
+            return None;
+        }
+        let mut has_escapes = false;
+        let mut at = 1;
+        loop {
+            at += memchr::memchr2(b'"', b'\\', self.rest.get(at..)?)?;
+            if self.rest[at] == b'"' {
+                return Some((at, has_escapes));
+            }
+            has_escapes = true;
+            at += 2;
+        }
     }
 
     pub(crate) fn lang(&mut self) -> Result<LangSuffix<'a>, LineError> {

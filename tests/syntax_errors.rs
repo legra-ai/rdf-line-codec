@@ -4,6 +4,7 @@ use std::num::NonZeroUsize;
 
 use iri_rfc3987::Iri;
 use rdf_line_codec::{LineEncoder, LineError, LineSyntax, RdfVersion, SyntaxError};
+use rdf_structural_model::Term;
 
 fn syntax(version: RdfVersion) -> LineSyntax {
     LineSyntax::new(
@@ -127,4 +128,51 @@ fn the_deepest_triple_terms_fit_a_small_stack() {
         .unwrap()
         .join()
         .unwrap();
+}
+
+/// Every method that takes a record checks for itself that it is one line,
+/// inside a string too.
+#[test]
+fn no_method_accepts_a_line_ending_in_a_record() {
+    fn refused<T>(result: Result<T, LineError>) -> bool {
+        matches!(result, Err(LineError::Syntax(SyntaxError::LineEnding)))
+    }
+    let (rdf11, rdf12) = (syntax(RdfVersion::V11), syntax(RdfVersion::V12));
+    for ending in ["\n", "\r", "\r\n"] {
+        let text = format!("<urn:s> <urn:p> \"a{ending}b\" .");
+        let record = text.as_bytes();
+        assert!(refused(rdf12.parse_ntriple(record)));
+        assert!(refused(rdf12.parse_nquad(record)));
+        assert!(refused(rdf11.parse_rdf11_ntriple(record)));
+        assert!(refused(rdf11.parse_rdf11_nquad(record)));
+        let term = format!("\"a\\t{ending}b\"");
+        assert!(refused(rdf12.parse_term(term.as_bytes())));
+        let version = format!("VERSION \"1.2{ending}\"");
+        assert!(refused(
+            rdf12.parse_version_announcement(version.as_bytes())
+        ));
+    }
+}
+
+#[test]
+fn a_string_ends_at_the_first_quote_that_no_backslash_escapes() {
+    let syntax = syntax(RdfVersion::V12);
+    for (text, expected) in [
+        (r#""""#, Some("")),
+        (r#""\"""#, Some("\"")),
+        (r#""a\\""#, Some("a\\")),
+        (r#""é\"é""#, Some("é\"é")),
+        (r#"""#, None),
+        (r#""a"#, None),
+        (r#""a\"#, None),
+        (r#""a\""#, None),
+    ] {
+        match (syntax.parse_term(text.as_bytes()), expected) {
+            (Ok(Term::Literal(literal)), Some(expected)) => {
+                assert_eq!(literal.lexical(), expected);
+            }
+            (Err(LineError::Syntax(SyntaxError::UnterminatedString)), None) => {}
+            (other, _) => panic!("{text}: {other:?}"),
+        }
+    }
 }

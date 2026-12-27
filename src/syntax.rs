@@ -101,7 +101,7 @@ impl LineSyntax {
         &'a self,
         record: &'a mut [u8],
     ) -> Result<Option<Triple<&'a str>>, LineError> {
-        self.ntriple_beside(record, &mut Beside::default())
+        self.ntriple_beside(RecordCursor::one_line(record)?, &mut Beside::default())
     }
 
     pub(crate) fn ntriple_beside<'a>(
@@ -123,7 +123,7 @@ impl LineSyntax {
         &'a self,
         record: &'a mut [u8],
     ) -> Result<Option<Quad<&'a str>>, LineError> {
-        self.nquad_beside(record, &mut Beside::default())
+        self.nquad_beside(RecordCursor::one_line(record)?, &mut Beside::default())
     }
 
     pub(crate) fn nquad_beside<'a>(
@@ -146,7 +146,8 @@ impl LineSyntax {
         &'a self,
         record: &'a mut [u8],
     ) -> Result<Option<Rdf11Triple<&'a str>>, LineError> {
-        self.rdf11_ntriple_beside(record, &mut Beside::default())
+        self.require_rdf11()?;
+        self.rdf11_ntriple_beside(RecordCursor::one_line(record)?, &mut Beside::default())
     }
 
     pub(crate) fn rdf11_ntriple_beside<'a>(
@@ -168,7 +169,8 @@ impl LineSyntax {
         &'a self,
         record: &'a mut [u8],
     ) -> Result<Option<Rdf11Quad<&'a str>>, LineError> {
-        self.rdf11_nquad_beside(record, &mut Beside::default())
+        self.require_rdf11()?;
+        self.rdf11_nquad_beside(RecordCursor::one_line(record)?, &mut Beside::default())
     }
 
     pub(crate) fn rdf11_nquad_beside<'a>(
@@ -272,7 +274,7 @@ impl LineSyntax {
         record: &[u8],
     ) -> Result<Option<VersionAnnouncement>, LineError> {
         self.version_announcement(&mut RecordCursor::new(
-            &mut record.to_vec(),
+            RecordCursor::one_line(&mut record.to_vec())?,
             &mut Beside::default(),
         )?)
     }

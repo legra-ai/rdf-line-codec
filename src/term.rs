@@ -45,7 +45,7 @@ impl LineSyntax {
         text: &'a mut [u8],
     ) -> Result<Term<&'a str>, LineError> {
         let mut beside = Beside::default();
-        let mut input = RecordCursor::new(text, &mut beside)?;
+        let mut input = RecordCursor::new(RecordCursor::one_line(text)?, &mut beside)?;
         let term = self.term(&mut input)?;
         input.finish_term()?;
         Ok(term)

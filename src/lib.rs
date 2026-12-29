@@ -33,6 +33,8 @@ mod beside;
 mod buffers;
 mod comments;
 mod cursor;
+#[cfg(feature = "format")]
+mod format;
 mod grammar;
 mod iri_anchor;
 mod lent;
@@ -48,6 +50,8 @@ mod term;
 mod unescape;
 pub use buffers::ReaderBuffers;
 pub use comments::LineComment;
+#[cfg(feature = "format")]
+pub use format::{NTriples, NTriplesFormat};
 pub use lent::LentStatement;
 pub use line_reader::LineReader;
 pub use memory_budget::reader::{LengthHint, MemoryBudget, MemoryBudgetError};

@@ -112,6 +112,20 @@ that preserves valid source blank-node labels. RDF 1.1 N-Triples writes literal 
 literal rules. The default writer can encode identities from multiple scopes. Neither label policy performs dataset
 canonicalization.
 
+## As a format for any program
+
+A loader or a validator that takes any `OntologyFormat` of `owl-structural-model`
+needs no codec of its own. With the feature `format`, `NTriplesFormat` gives the
+triples of N-Triples documents, and `RdfFormat` of `owl-rdf-mapping` makes an
+ontology of them:
+
+```toml
+rdf-line-codec = { version = "0.0", features = ["format"] }
+```
+
+This crate depends on no mapping to OWL. An error has its line, and the error of
+this crate as its cause; a line that is too long is an error of the kind `Limit`.
+
 ## Performance
 
 `cargo bench --bench comparison` reads and writes a generated 200,000-statement

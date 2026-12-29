@@ -64,6 +64,21 @@ async fn read(document: &[u8], size: usize) -> (Vec<String>, Option<DocumentPosi
     }
 }
 
+/// The same through the methods for N-Triples.
+async fn read_triples(document: &[u8], size: usize) -> (Vec<String>, Option<DocumentPosition>) {
+    let scope = Iri::parse_owned("urn:scope".to_owned()).unwrap();
+    let syntax = LineSyntax::new(scope, RdfVersion::V12, 4);
+    let mut reader = LineReader::new(Pieces::new(document, size), LIMIT, syntax);
+    let mut triples = Vec::new();
+    loop {
+        match reader.next_ntriple().await {
+            Ok(Some(triple)) => triples.push(format!("{triple:?}")),
+            Ok(None) => return (triples, None),
+            Err(_) => return (triples, Some(reader.error_position().expect("a position"))),
+        }
+    }
+}
+
 /// The records and where each starts.
 async fn records(document: &[u8], size: usize) -> Vec<(Vec<u8>, u64)> {
     let mut reader = RecordReader::new(Pieces::new(document, size), LIMIT);
@@ -184,5 +199,44 @@ fn a_dropped_read_loses_nothing() {
         };
         assert_eq!(record, document[start..].trim_ascii_end());
         assert_eq!(reader.record_position().byte_offset(), start as u64);
+    }
+}
+
+#[tokio::test]
+async fn n_triples_are_read_the_same_way() {
+    let statement = "<urn:s> <urn:p> <urn:o> .";
+    let expected = read_triples(statement.as_bytes(), usize::MAX).await;
+    assert_eq!((expected.0.len(), expected.1), (1, None));
+    for size in SIZES {
+        let marked = format!("{MARK}{statement}");
+        assert_eq!(read_triples(marked.as_bytes(), size).await, expected);
+        assert_eq!(read_triples(MARK.as_bytes(), size).await, (vec![], None));
+        for (before, after) in [
+            (MARK.to_owned(), format!("{MARK}{statement}")),
+            (format!("{statement}\n"), format!("{MARK}{statement}")),
+            (String::new(), format!("<urn:s> {MARK} <urn:p> <urn:o> .")),
+        ] {
+            let position = DocumentPosition::START.after(before.as_bytes());
+            let document = format!("{before}{after}");
+            let (_, failed) = read_triples(document.as_bytes(), size).await;
+            assert_eq!(failed, Some(position), "reads of {size}: {document:?}");
+        }
+        for part in [&b"\xEF"[..], b"\xEF\xBB"] {
+            let failed = (vec![], Some(DocumentPosition::START));
+            assert_eq!(read_triples(part, size).await, failed);
+        }
+    }
+}
+
+/// The grammar has U+FEFF among the characters of IRIs and of blank node
+/// labels, so it is a part of the name there.
+#[tokio::test]
+async fn a_mark_in_a_name_is_a_part_of_it() {
+    let document = format!("<urn:a{MARK}b> <urn:p> _:c{MARK}d .");
+    let plain = "<urn:ab> <urn:p> _:cd .";
+    for size in SIZES {
+        let (triples, failed) = read_triples(document.as_bytes(), size).await;
+        assert_eq!((triples.len(), failed), (1, None));
+        assert_ne!(triples, read_triples(plain.as_bytes(), size).await.0);
     }
 }

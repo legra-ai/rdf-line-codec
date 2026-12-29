@@ -1,6 +1,8 @@
 //! N-Triples as a format for a program that takes any.
 #![cfg(feature = "format")]
 
+mod unreliable;
+
 use std::{
     num::{NonZeroU64, NonZeroUsize},
     sync::Arc,
@@ -13,6 +15,7 @@ use owl_structural_model::{
 };
 use rdf_line_codec::{LineError, NTriplesFormat};
 use rdf_structural_model::{Subject, Triple};
+use unreliable::Unreliable;
 
 const SHOP: &str = "# a shop\n<urn:e:a> <urn:e:p> \"one\\u0021\" .\n\n_:b <urn:e:p> <urn:e:c> .\n";
 
@@ -75,4 +78,21 @@ async fn a_line_beyond_the_held_bytes_is_an_error_of_that_kind() {
     let (triples, error) = read(&text, &location("file:///shop"), 4096).await;
     assert_eq!(triples.len(), 2);
     assert_eq!(error.expect("an error").kind(), FormatErrorKind::Limit);
+}
+
+/// A connection that breaks after two statements is not the fault of the
+/// document.
+#[tokio::test]
+async fn a_source_that_fails_halfway_is_not_a_broken_document() {
+    let location = location("file:///shop");
+    let source = Unreliable {
+        text: SHOP.to_owned(),
+        whole: 0,
+    };
+    let mut input = FormatInput::new(source, &location, DocumentSyntax::NTriples);
+    let mut reader = NTriplesFormat.triples(&mut input).await.unwrap();
+    assert!(reader.next_triple().await.unwrap().is_some());
+    assert!(reader.next_triple().await.unwrap().is_some());
+    let error = reader.next_triple().await.unwrap_err();
+    assert_eq!(error.kind(), FormatErrorKind::Source, "{error}");
 }

@@ -57,10 +57,11 @@ impl<R: AsyncRead + Send + Unpin> TripleReader for NTriples<R> {
 impl LineError {
     fn into_format_error(self) -> FormatError {
         match self {
+            Self::Record(RecordError::Io(error)) => FormatError::read_failed(error),
             Self::Record(RecordError::TooLong { .. })
             | Self::NestingLimit { .. }
             | Self::CommentLimit { .. } => FormatError::limit(self),
-            Self::Record(_) | Self::Syntax(_) | Self::UnsupportedVersion(_) => {
+            Self::Record(RecordError::Stopped) | Self::Syntax(_) | Self::UnsupportedVersion(_) => {
                 FormatError::decode(self)
             }
         }
